@@ -25,9 +25,24 @@ def script_path():
     return path if os.path.isfile(path) else None
 
 
-def command(blend, script, scene, words, list_only=False, bake=False):
-    """The command line that runs rebuild.py in a background Blender."""
-    args = [scene] + words.split()
+ALL = "__ALL__"
+_items = []  # the dropdown's items; kept here so Blender's strings stay alive
+
+
+def part_items(self, context):
+    """All parts, then every ticked object of the scene's Combi Export presets (each name once)."""
+    names = []
+    for preset in getattr(context.scene, "batch_stl_presets", ()):
+        for coll in preset.collections:
+            if coll.export:
+                names += [o.name for o in coll.objects if o.export and o.name not in names]
+    _items[:] = [(ALL, "All parts", "Export every part")] + [(n, n, "Export only " + n) for n in sorted(names, key=str.lower)]
+    return _items
+
+
+def command(blend, script, scene, part, list_only=False, bake=False):
+    """The command line that runs rebuild.py in a background Blender; part is one object name (exact) or ALL."""
+    args = [scene] + ([] if part in ("", ALL) else ["=" + part])
     if list_only:
         args.append("--list")
     elif bake:
@@ -92,8 +107,8 @@ class GRIP_OT_rebuild(bpy.types.Operator):
     @classmethod
     def description(cls, context, properties):
         if properties.list_only:
-            return "Only list the parts the words pick (nothing is exported)"
-        return ("Export the parts the words pick (all with no words), rebuild the Orca 3MFs whose STLs changed "
+            return "Only list the parts that would be exported (nothing is exported)"
+        return ("Export the chosen part (or all), rebuild the Orca 3MFs whose STLs changed "
                 "and the release zips (never published from here); with Bake, rebake the changed case bakes. "
                 "Reads Grip.blend as saved")
 
@@ -107,7 +122,7 @@ class GRIP_OT_rebuild(bpy.types.Operator):
             return {'CANCELLED'}
         settings = context.window_manager.grip_rebuild
         script = script_path()
-        cmd = command(bpy.data.filepath, script, context.scene.name, settings.words, self.list_only,
+        cmd = command(bpy.data.filepath, script, context.scene.name, settings.part, self.list_only,
                       settings.bake)
         repo = os.path.dirname(os.path.dirname(os.path.dirname(script)))
         log_dir = os.path.join(repo, "build")
@@ -142,10 +157,9 @@ class GRIP_OT_rebuild_stop(bpy.types.Operator):
 
 
 class GripRebuildSettings(bpy.types.PropertyGroup):
-    words: bpy.props.StringProperty(
-        name="Parts",
-        description="Words of the parts to export, separated by spaces: a word matches any part of an object's "
-                    "name (case ignored), =name the whole name (=cap). Empty: every part")
+    part: bpy.props.EnumProperty(
+        name="Part", items=part_items,
+        description="The part to export (the objects of this scene's Combi Export presets), or all parts")
     bake: bpy.props.BoolProperty(
         name="Bake", description="Rebake the render case bakes whose case STLs changed (saves Grip.blend)")
 
@@ -160,7 +174,7 @@ def draw(layout, context):
         layout.label(text="tools/release/rebuild.py not found next to this file.", icon='ERROR')
         return
     col = layout.column(align=True)
-    col.prop(settings, "words")
+    col.prop(settings, "part")
     col.prop(settings, "bake", toggle=True)
     row = layout.row(align=True)
     row.operator(GRIP_OT_rebuild.bl_idname, text="List parts", icon='VIEWZOOM').list_only = True
