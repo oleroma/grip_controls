@@ -14,7 +14,7 @@ SCRIPT = ("tools", "release", "rebuild.py")
 LOG_TEXT = "Grip rebuild log"
 SCENES = ("GripV", "GripX")
 
-_run = {"process": None, "lines": [], "status": "", "file": None, "baked": False}
+_run = {"process": None, "lines": [], "status": "", "file": None, "baked": False, "list": False}
 
 
 def script_path():
@@ -64,7 +64,10 @@ def _poll_output():
     code = _run["process"].returncode
     f.close()
     _run["file"] = None
-    if code == 0:
+    if code == 0 and _run["list"]:
+        n = sum(1 for l in _run["lines"] if l.startswith("  + "))
+        _run["status"] = "%d parts picked" % n
+    elif code == 0:
         _run["status"] = "Done" + (": Grip.blend was saved by the bake, File > Revert to load it"
                                    if _run["baked"] else "")
     else:
@@ -116,6 +119,7 @@ class GRIP_OT_rebuild(bpy.types.Operator):
         _run["file"] = open(log_path, encoding="utf-8", errors="replace")
         _run["lines"], _run["status"] = [], "Starting..."
         _run["baked"] = settings.bake and not self.list_only
+        _run["list"] = self.list_only
         text = _log_text()
         text.clear()
         text.write(" ".join(cmd[cmd.index("--") + 1:]) + "\n\n")
@@ -167,6 +171,13 @@ def draw(layout, context):
         layout.label(text="Save first: the rebuild reads the saved file.", icon='ERROR')
     if _run["status"]:
         layout.label(text=_run["status"])
+        if _run["list"] and not running():
+            box = layout.box().column(align=True)
+            for line in _run["lines"]:
+                if line.startswith("=== "):
+                    box.label(text=line[4:], icon='PRESET')
+                elif line.startswith("  + "):
+                    box.label(text="    " + line[4:])
         layout.label(text="Full output: text block " + LOG_TEXT)
 
 
