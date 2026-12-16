@@ -1,5 +1,6 @@
 """The Release panel: runs the Grip repository's tools/release/rebuild.py for the scene shown (export the STLs,
-rebuild the changed Orca 3MFs, the release zips, and optionally publish and rebake), in a background Blender, so
+rebuild the changed Orca 3MFs and the release zips, and optionally rebake). It never publishes: that stays
+build_release.py --publish, run by hand, in a background Blender, so
 this Blender stays usable. The output goes to the text block "Grip rebuild log" and its last line to the panel.
 
 rebuild.py reads Grip.blend as saved, so the file must be saved first. The script itself lives in the repository,
@@ -25,16 +26,13 @@ def script_path():
     return path if os.path.isfile(path) else None
 
 
-def command(blend, script, scene, words, list_only=False, publish=False, bake=False):
+def command(blend, script, scene, words, list_only=False, bake=False):
     """The command line that runs rebuild.py in a background Blender."""
     args = [scene] + words.split()
     if list_only:
         args.append("--list")
-    else:
-        if publish:
-            args.append("--publish")
-        if bake:
-            args.append("--bake")
+    elif bake:
+        args.append("--bake")
     return [bpy.app.binary_path, "-b", blend, "--python-exit-code", "1", "--python", script, "--"] + args
 
 
@@ -94,8 +92,8 @@ class GRIP_OT_rebuild(bpy.types.Operator):
         if properties.list_only:
             return "Only list the parts the words pick (nothing is exported)"
         return ("Export the parts the words pick (all with no words), rebuild the Orca 3MFs whose STLs changed "
-                "and the release zips; with Publish, replace the pre-release zips; with Bake, rebake the changed "
-                "case bakes. Reads Grip.blend as saved")
+                "and the release zips (never published from here); with Bake, rebake the changed case bakes. "
+                "Reads Grip.blend as saved")
 
     @classmethod
     def poll(cls, context):
@@ -108,7 +106,7 @@ class GRIP_OT_rebuild(bpy.types.Operator):
         settings = context.window_manager.grip_rebuild
         script = script_path()
         cmd = command(bpy.data.filepath, script, context.scene.name, settings.words, self.list_only,
-                      settings.publish, settings.bake)
+                      settings.bake)
         repo = os.path.dirname(os.path.dirname(os.path.dirname(script)))
         log_dir = os.path.join(repo, "build")
         os.makedirs(log_dir, exist_ok=True)
@@ -145,7 +143,6 @@ class GripRebuildSettings(bpy.types.PropertyGroup):
         name="Parts",
         description="Words of the parts to export, separated by spaces: a word matches any part of an object's "
                     "name (case ignored), =name the whole name (=cap). Empty: every part")
-    publish: bpy.props.BoolProperty(name="Publish", description="Replace the zips of the current pre-release")
     bake: bpy.props.BoolProperty(
         name="Bake", description="Rebake the render case bakes whose case STLs changed (saves Grip.blend)")
 
@@ -161,9 +158,7 @@ def draw(layout, context):
         return
     col = layout.column(align=True)
     col.prop(settings, "words")
-    row = col.row(align=True)
-    row.prop(settings, "publish", toggle=True)
-    row.prop(settings, "bake", toggle=True)
+    col.prop(settings, "bake", toggle=True)
     row = layout.row(align=True)
     row.operator(GRIP_OT_rebuild.bl_idname, text="List parts", icon='VIEWZOOM').list_only = True
     row.operator(GRIP_OT_rebuild.bl_idname, text="Rebuild " + context.scene.name, icon='FILE_REFRESH')
