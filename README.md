@@ -35,6 +35,7 @@ It needs Blender 5.2 or newer. In any other file than Grip.blend the tab only sa
 | **Fit** | the three global menus `tolerance`, `press tolerance` and `cap tolerance`. Each part decides what tight, default and loose mean for itself; see [Fit and tolerances](https://github.com/oleroma/Grip/blob/main/docs/blender/customize/03-fit-and-tolerances.md). |
 | **Features** | the global switches: `cable holder`, `stock bumpers`, wire cutouts, `horizontal buttons`, `button logo`, `marks`. |
 | **Parts** | quick settings of the active variant (and, for GripX, the active style): R2 and R4 trigger length, width and position; bumper size and position; stick height, tilt range and top; the size of the four button families; the battery size. |
+| **Release** (closed at first) | runs the Grip repository's `tools/release/rebuild.py` for the GripV or GripX scene in a background Blender: **Parts** takes the words of the parts to export (empty: all, `=name` an exact name), **Publish** replaces the pre-release zips, **Bake** rebakes the changed case bakes (it saves Grip.blend, so revert the file afterwards). **List parts** only shows what the words pick. Save the file first: the rebuild reads it as saved. Output goes to the text block `Grip rebuild log` and to `build/rebuild.log` in the repository. |
 
 Each part box ends with a grey line that names the preset group and node it edits, and the last line of a part section names the frame of the controls panel where the rest of that part's settings are.
 
