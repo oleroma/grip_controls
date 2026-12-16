@@ -1,7 +1,6 @@
 """The Release panel: runs the Grip repository's tools/release/rebuild.py for the scene shown (export the STLs,
-rebuild the changed Orca 3MFs and the release zips, and optionally rebake). It never publishes: that stays
-build_release.py --publish, run by hand, in a background Blender, so
-this Blender stays usable. The output goes to the text block "Grip rebuild log" and its last line to the panel.
+rebuild the changed Orca 3MFs and the release zips, and optionally rebake) in a background Blender, so this
+Blender stays usable. It never publishes: that stays build_release.py --publish, run by hand. The output goes to the text block "Grip rebuild log" and its last line to the panel.
 
 rebuild.py reads Grip.blend as saved, so the file must be saved first. The script itself lives in the repository,
 not in this add-on: the panel finds it next to the open file (blender/../tools/release/rebuild.py).
