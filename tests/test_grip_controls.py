@@ -770,8 +770,29 @@ LINK = re.compile(r"^\[(.+?)\] (.+?) -> (.+) \[(.+)\]$")
 
 
 def node_name(key):
-    """tracking.json keys a node as 'name (label)' when it has a label."""
-    return re.sub(r" \([^()]*\)$", "", key) if " (" in key else key
+    """tracking.json keys a node as 'name (label)' when it has a label. Names may hold brackets themselves (the
+    case rig's 'trigger parameters (rig)', labelled the same): the split whose label equals the name wins, else
+    the last split with balanced brackets, else the key."""
+    if not key.endswith(")"):
+        return key
+    splits = [i for i in range(len(key)) if key.startswith(" (", i)]
+    for i in splits:
+        if key[i + 2:-1] == key[:i]:
+            return key[:i]
+    for i in reversed(splits):
+        label = key[i + 2:-1]
+        if label.count("(") == label.count(")"):
+            return key[:i]
+    return key
+
+
+def behind_rig_switch(into, key):
+    """The node key behind the case rig's 'use rig: <node>' switches (their False side, the manual node)."""
+    for _ in range(8):
+        if not node_name(key).startswith("use rig: "):
+            return key
+        key = next((f for s, f in into.get(key, []) if s == "False"), key)
+    return key
 
 
 def parse_links(lines):
@@ -875,7 +896,7 @@ class TrackingPathsTest(unittest.TestCase):
             for item, source in items:
                 while source.startswith("Reroute"):
                     source = into[source][0][1]
-                members = {node_name(f) for _s, f in into.get(source, [])}
+                members = {node_name(behind_rig_switch(into, f)) for _s, f in into.get(source, [])}
                 with self.subTest(group=group, item=item):
                     self.assertTrue(source.startswith("Join Bundle"), source)
                     for constructor in ("basic stick parameters", "stick top parameters"):
@@ -936,7 +957,8 @@ def rebuild_group(tracking, panel, group):
             node = tree.nodes.new("NodeGroupOutput")
         elif name.startswith("Join Bundle"):
             node = tree.nodes.new("NodeJoinBundle")
-        elif name == "Switch" or name.startswith("Switch."):
+        elif name == "Switch" or name.startswith("Switch.") or "Switch" in into.get(key, []):
+            # (any node fed into a 'Switch' input is one: the case rig's 'use rig: <node>' / 'style: <node>')
             node = tree.nodes.new("GeometryNodeSwitch")
             node.input_type = 'BUNDLE'
         elif name.startswith("Menu Switch"):
@@ -1097,7 +1119,8 @@ class RealTopologyTest(unittest.TestCase):
                     continue
                 while source.startswith("Reroute"):
                     source = into[source][0][1]
-                wanted = {node_name(f) for _s, f in into[source] if node_name(f).startswith("basic stick parameters")}
+                wanted = {node_name(behind_rig_switch(into, f)) for _s, f in into[source]}
+                wanted = {n for n in wanted if n.startswith("basic stick parameters")}
                 menu.value = item
                 with self.subTest(slot=slot, item=item):
                     preset = r.find_preset(tree)
@@ -1106,6 +1129,33 @@ class RealTopologyTest(unittest.TestCase):
                     self.assertEqual({node}, wanted)
                     seen.add(node)
             self.assertGreaterEqual(len(seen), 2, slot)  # different presets, different nodes
+
+
+class CaseRigScenesTest(unittest.TestCase):
+    """The case rig scenes keep the variant (and GripX style) in step like GripV and GripX do."""
+
+    @classmethod
+    def setUpClass(cls):
+        enable_addon()
+        cls.resolve = submodule("resolve")
+
+    @classmethod
+    def tearDownClass(cls):
+        disable_addon()
+
+    def test_variant_for_rig_scenes(self):
+        r = self.resolve
+        for name, variant, style in (("GripV", "GripV", None), ("GripX", "GripX", None),
+                                     ("GripV rig", "GripV", None), ("GripX dualsense rig", "GripX", "dualsense"),
+                                     ("GripX xbox rig", "GripX", "xbox"), ("render", None, None),
+                                     ("GripR1 rig", None, None)):
+            with self.subTest(scene=name):
+                self.assertEqual(r.variant_for_scene(name), variant)
+                self.assertEqual(r.style_for_scene(name), style)
+
+    def test_rig_panel_registered(self):
+        self.assertTrue(hasattr(bpy.types, "VIEW3D_PT_grip_case_rig"))
+        self.assertTrue(hasattr(bpy.types, "GRIP_OT_rig_reset_all"))
 
 
 if __name__ == "__main__":
