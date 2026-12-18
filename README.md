@@ -35,7 +35,7 @@ It needs Blender 5.2 or newer. In any other file than Grip.blend the tab only sa
 | **Fit** | the three global menus `tolerance`, `press tolerance` and `cap tolerance`. Each part decides what tight, default and loose mean for itself; see [Fit and tolerances](https://github.com/oleroma/Grip/blob/main/docs/blender/customize/03-fit-and-tolerances.md). |
 | **Features** | the global switches: `cable holder`, `stock bumpers`, wire cutouts, `horizontal buttons`, `button logo`, `marks`. |
 | **Parts** | quick settings of the active variant (and, for GripX, the active style): R2 and R4 trigger length, width and position; bumper size and position; stick height, tilt range and top; the size of the four button families; the battery size. |
-| **Case rig** (only in the case rig scenes `GripV rig`, `GripX dualsense rig`, `GripX xbox rig`) | the `use rig` switch, **Back to original** (every handle back to rest), **Save shape / Load shape** (handle positions as a `.json` preset), the R2/R4 press angle read-out and, in GripV, the mock-up STL export. No sliders: shape the grip by dragging the handles (G move, R turn, S scale; Alt+G / Alt+R / Alt+S put one back), and change numbers in the parameter nodes. Switching to a rig scene sets `variant` (and, for GripX, `style`) like the GripV and GripX scenes do. |
+| **Case rig** (only in the case rig scenes `GripV rig`, `GripX dualsense rig`, `GripX xbox rig`) | the `use rig` switch, **Back to original** (every handle back to rest), **Save shape / Load shape** (handle positions as a `.json` preset), the R2/R4 press angle read-out and, in GripV, the mock-up STL export. No sliders: shape the grip by dragging the handles (G move, R turn, S scale; Alt+G / Alt+R / Alt+S put one back), and change numbers in the parameter nodes. Switching to a rig scene sets `variant` (and, for GripX, `style`) like the GripV and GripX scenes do. Each rig scene has a workspace of the same name; see [Rig workspaces](#rig-workspaces). |
 | **Release** (closed at first) | runs the Grip repository's `tools/release/rebuild.py` for the GripV or GripX scene in a background Blender, up to the release zips (it never publishes): **Parts** takes words of the parts to export (empty: all, `=name` an exact name, `"=abxy cap up"` in quotes for a name with spaces), with suggestions while typing and a live line showing which objects they pick, **Bake** rebakes the changed case bakes (it saves Grip.blend, so revert the file afterwards). **List parts** only shows what would be exported. Save the file first: the rebuild reads it as saved. Output goes to the text block `Grip rebuild log` and to `build/rebuild.log` in the repository. |
 
 Each part box ends with a grey line that names the preset group and node it edits, and the last line of a part section names the frame of the controls panel where the rest of that part's settings are.
@@ -54,6 +54,13 @@ Which controller is built is decided by the global `variant`, not by the scene y
 - **Keep variant in step with the scene** (Controller panel, also in the add-on preferences, on by default) does it for you. It checks whenever you switch scene or workspace, and once after opening the file, and sets `variant` to the scene the window shows when that is `GripV` or `GripX`. It replaces the `Auto sync workspaces` text block, so you no longer need to run that script.
 
 The sync only writes when the value is different. When two windows show GripV and GripX at the same time it does nothing, because it cannot tell which one you mean; use the button then. The export presets set `variant` themselves, so exports never depend on it.
+
+## Rig workspaces
+
+Grip.blend has a workspace per case rig scene: `GripV rig`, `GripX dualsense rig` and `GripX xbox rig`, each right after its controller's tab. A rig workspace opens its rig scene in Pose Mode with the rig picked, so you can drag handles straight away.
+
+- The **Controller** panel has buttons to them: in GripV a **GripV rig** button, in GripX **dualsense rig** and **xbox rig**. In a rig workspace it has **Back to GripV** (or GripX) instead.
+- **Pick the rig in rig workspaces** (add-on preferences, on by default): if another object was left active in a rig scene, Blender can't enter Pose Mode when you open its workspace. The add-on then makes the rig active and puts it in Pose Mode, once, right after the switch.
 
 ## How it finds the nodes (for contributors)
 
