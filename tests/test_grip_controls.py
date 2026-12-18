@@ -1156,6 +1156,116 @@ class CaseRigScenesTest(unittest.TestCase):
     def test_rig_panel_registered(self):
         self.assertTrue(hasattr(bpy.types, "VIEW3D_PT_grip_case_rig"))
         self.assertTrue(hasattr(bpy.types, "GRIP_OT_rig_reset_all"))
+        self.assertTrue(hasattr(bpy.types, "GRIP_OT_open_workspace"))
+
+
+class RigWorkspacesTest(unittest.TestCase):
+    """The rig workspaces ('GripV rig', 'GripX dualsense rig', 'GripX xbox rig', one per rig scene): buttons to
+    them and back, and the rig picked in Pose Mode when another object was left active."""
+
+    @classmethod
+    def setUpClass(cls):
+        enable_addon()
+        cls.rig = submodule("rig")
+
+    @classmethod
+    def tearDownClass(cls):
+        clear_fixture()
+        disable_addon()
+
+    def setUp(self):
+        clear_fixture()
+        build_fixture()
+        self.made = []
+
+    def tearDown(self):
+        for ob in self.made:
+            bpy.data.objects.remove(ob)
+        for name in ("GripV rig", "GripX xbox rig"):
+            if name in bpy.data.scenes:
+                bpy.data.scenes.remove(bpy.data.scenes[name])
+
+    def rig_scene(self, name):
+        """A rig scene with a mesh (left active) and a case rig armature."""
+        scene = bpy.data.scenes.new(name)
+        arm = bpy.data.objects.new(f"{name} armature", bpy.data.armatures.new(f"{name} armature"))
+        arm["rest_pose"] = "{}"
+        mesh = bpy.data.objects.new(f"{name} mesh", bpy.data.meshes.new(f"{name} mesh"))
+        for ob in (arm, mesh):
+            scene.collection.objects.link(ob)
+            self.made.append(ob)
+        vl = scene.view_layers[0]
+        vl.objects.active = mesh
+        return scene, vl, arm, mesh
+
+    @staticmethod
+    def window(name, scene, vl, mode='POSE'):
+        return SimpleNamespace(workspace=SimpleNamespace(name=name, object_mode=mode), scene=scene, view_layer=vl)
+
+    def test_names(self):
+        r = self.rig
+        for name, is_rig in (("GripV rig", True), ("GripX dualsense rig", True), ("GripX xbox rig", True),
+                             ("GripV", False), ("GripX", False), ("source", False), ("Layout", False),
+                             ("GripR1 rig", False)):
+            with self.subTest(name=name):
+                self.assertEqual(r.is_rig_workspace(name), is_rig)
+
+    def test_pick_rig(self):
+        r = self.rig
+        scene, vl, arm, mesh = self.rig_scene("GripV rig")
+        self.assertFalse(r.pick_rig(self.window("GripV rig", scene, vl, mode='OBJECT')))   # not a Pose workspace
+        self.assertFalse(r.pick_rig(self.window("GripV", scene, vl)))                      # not a rig workspace
+        self.assertEqual(vl.objects.active, mesh)
+        self.assertTrue(r.pick_rig(self.window("GripV rig", scene, vl)))
+        self.assertEqual(vl.objects.active, arm)
+        self.assertEqual(arm.mode, 'POSE')
+        self.assertTrue(arm.select_get(view_layer=vl))
+        self.assertFalse(r.pick_rig(self.window("GripV rig", scene, vl)))                  # already picked
+
+    def test_pick_rig_needs_grip_file_and_rig(self):
+        r = self.rig
+        scene, vl, arm, mesh = self.rig_scene("GripX xbox rig")
+        arm.hide_set(True, view_layer=vl)
+        self.assertFalse(r.pick_rig(self.window("GripX xbox rig", scene, vl)))             # hidden rig: leave it
+        arm.hide_set(False, view_layer=vl)
+        clear_fixture()
+        self.assertFalse(r.pick_rig(self.window("GripX xbox rig", scene, vl)))             # not Grip.blend
+        self.assertEqual(vl.objects.active, mesh)
+
+    def test_workspace_buttons(self):
+        window = bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None
+        if window is None:
+            self.skipTest("no window in this build")
+        r = self.rig
+        made = []
+        try:
+            for name in ("GripV", "GripV rig", "GripX dualsense rig", "GripX xbox rig"):
+                before = set(bpy.data.workspaces)
+                with bpy.context.temp_override(window=window, workspace=window.workspace):
+                    bpy.ops.workspace.duplicate()
+                ws = (set(bpy.data.workspaces) - before).pop()
+                ws.name = name
+                made.append(ws)
+            for name in ("GripX", "GripV rig"):
+                if name not in bpy.data.scenes:
+                    bpy.data.scenes.new(name)
+
+            def buttons(workspace, scene):
+                log = []
+                r.draw_workspace_buttons(FakeLayout(log), SimpleNamespace(
+                    workspace=bpy.data.workspaces[workspace], scene=bpy.data.scenes[scene]))
+                return [(e[3], e[4].workspace) for e in log if e[0] == "operator"]
+
+            self.assertEqual(buttons("GripV", "GripX"), [("dualsense rig", "GripX dualsense rig"),
+                                                          ("xbox rig", "GripX xbox rig")])
+            self.assertEqual(buttons("GripV", "GripV"), [("GripV rig", "GripV rig")])
+            self.assertEqual(buttons("GripV rig", "GripV rig"), [("Back to GripV", "GripV")])
+            self.assertEqual(buttons("GripX xbox rig", "GripV rig"), [])          # no GripX workspace to go back to
+            self.assertEqual(buttons("GripV", "source"), [])
+            with bpy.context.temp_override(window=window):
+                self.assertEqual(bpy.ops.grip.open_workspace(workspace="no such workspace"), {'CANCELLED'})
+        finally:
+            bpy.data.batch_remove(made)
 
 
 if __name__ == "__main__":
