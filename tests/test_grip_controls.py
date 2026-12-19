@@ -157,7 +157,7 @@ def gripd_switch(tree, join, false_node, true_node):
 
 
 TRIGGER = ("trigger length", "width", "shift z", "x offset", "button radius offset", "x tolerance")
-LEVER = ("width", "height", "X", "Y", "Z", "stem radius")
+LEVER = ("width", "height", "shaft offset", "stem radius")
 
 
 def build_fixture():

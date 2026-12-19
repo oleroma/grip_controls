@@ -66,7 +66,7 @@ SECTIONS = (
         Block("R4 back paddle", fields("R4", "trigger parameters", TRIGGER_INPUTS)),
     )),
     Section("bumpers", "Bumpers", "R1L1 LEVER", (
-        Block("L1 and R1", fields("R1L1", "R1L1 lever parameters", ("width", "height", "X", "Y", "Z"))),
+        Block("L1 and R1", fields("R1L1", "R1L1 lever parameters", ("width", "height", "shaft offset"))),
     )),
     Section("sticks", "Sticks", "STICKS", (
         Block("Left stick", stick_fields("stick L")),

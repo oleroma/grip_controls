@@ -163,6 +163,31 @@ def _value(socket, style=None, depth=0):
     return None
 
 
+def _board_part_position(part):
+    """Where the board file puts a part (by SDL name), in Grip coordinates, like the node group 'board part'.
+    Reads the board record inside the node group 'board' (an Import CSV node 'board file' and Value nodes
+    'board top edge Y' / 'board top Z'); the row is the part's place in 'board part''s menu."""
+    import csv
+    board, names = bpy.data.node_groups.get("board"), bpy.data.node_groups.get("board part")
+    if board is None or names is None:
+        return None
+    menu = next((n for n in names.nodes if n.bl_idname == "GeometryNodeMenuSwitch"), None)
+    order = [i.name for i in menu.enum_items] if menu else []
+    record = next((n.node_tree for n in board.nodes if n.bl_idname == "GeometryNodeGroup" and n.node_tree), None)
+    if record is None or part not in order:
+        return None
+    nodes = record.nodes
+    path, edge, top = nodes.get("board file"), nodes.get("board top edge Y"), nodes.get("board top Z")
+    if path is None or edge is None or top is None:
+        return None
+    try:
+        with open(bpy.path.abspath(path.inputs["Path"].default_value), newline="") as f:
+            row = list(csv.DictReader(f))[order.index(part)]
+    except (OSError, IndexError):
+        return None
+    return (float(row["x"]), float(row["y"]) + edge.outputs[0].default_value, top.outputs[0].default_value)
+
+
 def press_angle(rig, part):
     """Angle (deg) between the press face normal and the way the face travels when pressed (the arch tangent at
     the face). Same arch fit as the node group 'trigger top solve'. None when the trigger has no rig control."""
@@ -179,10 +204,9 @@ def press_angle(rig, part):
     N = node.inputs["face normal"].default_value
     ln = math.sqrt(sum(c * c for c in N)) or 1.0
     N = [c / ln for c in N]
-    smd_ob = node.inputs["SMD button"].default_value
-    if smd_ob is None:
+    smd = _board_part_position(node.inputs["part"].default_value) if "part" in node.inputs else None
+    if smd is None:
         return None
-    smd = smd_ob.matrix_world.translation
     top = node.inputs["button top"].default_value
     d = [top[0] - smd[0], top[1] - smd[1], top[2] - (smd[2] - 1.6 - ph)]
     dxy2 = d[0] ** 2 + d[1] ** 2
