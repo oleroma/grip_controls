@@ -278,18 +278,31 @@ def through_rig_switch(node):
     return node
 
 
+def through_layers(node):
+    """The record behind an override layer: 'dualsense on xbox' joins 'dualsense overrides' (a Separate +
+    Combine Bundle that keeps the keys DualSense changes) on the xbox record; the dualsense constructor feeds
+    that Separate Bundle."""
+    for _ in range(8):
+        if node is None or node.bl_idname != "NodeJoinBundle" or node.label != "dualsense on xbox":
+            return node
+        combine = next((l.from_node for l in node.inputs[0].links if l.from_node.label == "dualsense overrides"), None)
+        separate = upstream_node(combine.inputs[0]) if combine is not None and combine.inputs else None
+        node = upstream_node(separate.inputs[0]) if separate is not None else None
+    return node
+
+
 def pick_by_switch(tree, nodes, style):
     """The node a Switch driven by 'gripD' passes on for the style (False = xbox, True = dualsense)."""
     want = "True" if style == "dualsense" else "False"
     names = {n.name for n in nodes}
-    for link in tree.links:
-        switch = link.to_node
-        source = through_rig_switch(link.from_node)
-        if (source is None or source.name not in names or switch.bl_idname != "GeometryNodeSwitch"
-                or link.to_socket.name != want):
+    for switch in tree.nodes:
+        if switch.bl_idname != "GeometryNodeSwitch":
             continue
         control = switch.inputs.get("Switch")
-        if control is not None and control.is_linked and control.links[0].from_socket.name == "gripD":
+        if control is None or not control.is_linked or control.links[0].from_socket.name != "gripD":
+            continue
+        source = through_rig_switch(through_layers(upstream_node(switch.inputs.get(want))))
+        if source is not None and source.name in names:
             return source
     return None
 
@@ -376,6 +389,31 @@ def resolve_field(socket_owner, spec, problem=None):
     return Field(spec.label, socket, None, None, socket_owner.name)
 
 
+def base_tree(tree):
+    """The preset group a GripX override layer sits on (its 'base: GripV ...' node), or None."""
+    node = next((n for n in tree.nodes if n.name.startswith("base: ") and getattr(n, "node_tree", None)), None)
+    return node.node_tree if node else None
+
+
+def inherited_owner(tree, node, spec, style):
+    """GripX constructors hide the inputs they don't override (scripts/overrides/variant_overrides.py): the value
+    then comes from the xbox constructor (for dualsense) or from GripV. Returns (node that holds the value, from
+    where) or (node, None) when the input is GripX's own."""
+    socket = node.inputs.get(spec.input) if node is not None else None
+    if socket is None or not socket.hide:
+        return node, None
+    if style == "dualsense":
+        xbox, _problem = find_constructor(tree, spec.constructor, "xbox", None, live_node_names(tree))
+        xs = xbox.inputs.get(spec.input) if xbox is not None and xbox != node else None
+        if xs is not None and not xs.hide:
+            return xbox, "from xbox"
+    base = base_tree(tree)
+    if base is None:
+        return node, None
+    owner, _problem = find_constructor(base, spec.constructor, None, None, live_node_names(base))
+    return (owner, "from GripV") if owner is not None else (node, None)
+
+
 def socket_description(socket):
     """The tooltip of a group node input: the description of its group's interface socket (apply_tooltips.py)."""
     tree = getattr(socket.node, "node_tree", None)
@@ -422,7 +460,11 @@ def resolve_block(block, variant, style=None):
             rows.append(Field(spec.label, None, None, NO_PRESET, None))
             continue
         node, problem = find_constructor(tree, spec.constructor, style, preset.members if preset else None, live)
-        rows.append(resolve_field(node, spec, problem))
+        node, inherited = inherited_owner(tree, node, spec, style)
+        field = resolve_field(node, spec, problem)
+        if inherited:
+            field = field._replace(label=f"{spec.label} ({inherited})")
+        rows.append(field)
         if node is not None and node.name not in nodes:
             nodes.append(node.name)
     where = " | ".join(groups)
