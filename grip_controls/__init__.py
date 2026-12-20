@@ -5,7 +5,7 @@ scene shown. See README.md.
 """
 import sys
 
-_MODULES = ("resolve", "sync", "release", "rig", "ui")
+_MODULES = ("layers", "resolve", "sync", "release", "rig", "ui")
 
 if "bpy" in locals():
     # Reload Scripts runs this file again but keeps the submodules: reload them too, dependencies first

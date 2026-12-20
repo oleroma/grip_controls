@@ -48,8 +48,10 @@ def sync_scene(scene):
     """Sets the variant to match one scene. Returns True when it wrote."""
     if scene is None or not resolve.is_grip_file():
         return False
-    wrote = resolve.set_variant(resolve.variant_for_scene(scene.name))
-    return resolve.set_global("style", resolve.style_for_scene(scene.name)) or wrote
+    if resolve.shows(scene.name, resolve.current_variant()):
+        return False                      # GripD in the GripX scene stays GripD
+    target = resolve.variant_for_rig_scene(scene.name) or resolve.variant_for_scene(scene.name)
+    return resolve.set_variant(target)
 
 
 def sync_from_windows(context):
@@ -58,11 +60,14 @@ def sync_from_windows(context):
         return False
     wm = context.window_manager
     names = [w.scene.name for w in wm.windows if w.scene is not None] if wm is not None else []
-    wrote = resolve.set_variant(target_variant(names))
-    styles = {resolve.style_for_scene(n) for n in names} - {None}
-    if len(styles) == 1:                       # a GripX case rig scene also picks its style
-        wrote = resolve.set_global("style", styles.pop()) or wrote
-    return wrote
+    current = resolve.current_variant()
+    grip = [n for n in names if resolve.variant_for_scene(n) is not None]
+    if not grip or all(resolve.shows(n, current) for n in grip):
+        return False                      # every Grip scene shown can show the current variant (GripD in GripX)
+    exact = {resolve.variant_for_rig_scene(n) for n in grip} - {None}
+    if len(exact) == 1:                    # a GripX case rig scene picks its own variant
+        return resolve.set_variant(exact.pop())
+    return resolve.set_variant(target_variant(names))
 
 
 def _on_window_change():

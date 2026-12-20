@@ -156,10 +156,9 @@ def _value(socket, style=None, depth=0):
             name = socket.node.id_data.name
             tree = bpy.data.node_groups.get(name[:-len(" (rig)")]) if name.endswith(" (rig)") else None
         if tree is not None:
-            node, _problem = resolve.find_constructor(tree, "trigger parameters", style)
-            name = _TRIGGER_INPUT.get(out.name, out.name)
-            if node is not None and name in node.inputs:
-                return _value(node.inputs[name], style, depth + 1)
+            found = resolve.part_sockets(tree, (out.name, _TRIGGER_INPUT.get(out.name, out.name)))
+            if found is not None:
+                return _value(found, style, depth + 1)
     return None
 
 

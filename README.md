@@ -12,7 +12,7 @@
 
 A front panel for `blender/Grip.blend`. It adds a **Grip** tab to the 3D Viewport sidebar (press **N**) with the settings people change most: which controller is built, how smooth the preview is, how tight parts fit, the feature switches, and the main sizes and positions of triggers, bumpers, sticks, buttons and the battery compartment.
 
-It does not replace the controls panel (`GripV controls`, `GripX controls`). Everything else is still there. The tab is a shortcut to the values you reach for most, without going into node groups.
+It does not replace the layer controls (`<layer> layer controls`, gathered in the group `layers`). Everything else is still there. The tab is a shortcut to the values you reach for most, without going into node groups.
 
 Every field in the tab is the real node input, shown in another place. Changing it is exactly the same as changing it in the node editor: undo works, and `blender_tracking` records it in `blender/tracking.json` when you save. Hover the name of a setting to see what it does. The tab shows the input's tooltip from the file, once Grip's `scripts/apply_tooltips.py` has written the tooltips into Grip.blend; until then the tooltip only names the node and input.
 
@@ -30,28 +30,29 @@ It needs Blender 5.2 or newer. In any other file than Grip.blend the tab only sa
 
 | Panel | What it is for |
 |---|---|
-| **Controller** | `variant`, `style` (GripX only) and `body type`, plus only the switches that matter for the chosen body (for example `fill type` for `indent`, `screws hollow` for shells). It warns when `variant` does not match the scene you are looking at, and has the variant sync (below). |
+| **Controller** | `variant`, `board` and `body type`, plus only the switches that matter for the chosen body (for example `fill type` for `indent`, `screws hollow` for shells). It warns when `variant` does not match the scene you are looking at, and has the variant sync (below). |
 | **Preview quality** | `subdivision level` and `voxel resolution`. Keep both low while you edit; the export presets raise them on their own. |
 | **Fit** | the three global menus `tolerance`, `press tolerance` and `cap tolerance`. Each part decides what tight, default and loose mean for itself; see [Fit and tolerances](https://github.com/oleroma/Grip/blob/main/docs/blender/customize/03-fit-and-tolerances.md). |
 | **Features** | the global switches: `cable holder`, `stock bumpers`, wire cutouts, `horizontal buttons`, `button logo`, `marks`. |
-| **Parts** | quick settings of the active variant (and, for GripX, the active style): R2 and R4 trigger length, width and position; bumper size and position; stick height, tilt range and top; the size of the four button families; the battery size. |
-| **Case rig** (only in the case rig scenes `GripV rig`, `GripX dualsense rig`, `GripX xbox rig`) | the `use rig` switch, **Back to original** (every handle back to rest), **Save shape / Load shape** (handle positions as a `.json` preset), the R2/R4 press angle read-out and, in GripV, the mock-up STL export. No sliders: shape the grip by dragging the handles (G move, R turn, S scale; Alt+G / Alt+R / Alt+S put one back), and change numbers in the parameter nodes. Switching to a rig scene sets `variant` (and, for GripX, `style`) like the GripV and GripX scenes do. Each rig scene has a workspace of the same name; see [Rig workspaces](#rig-workspaces). |
+| **Parts** | quick settings from the parameter layers that are on now (named on top, for example `GripD > GripX > GripV`). Each value comes from the top layer that sets it; a label ends with `(GripX)` or `(GripV)` when that is a lower layer, so editing it edits that layer. The values: R2 and R4 trigger length, width and position; bumper size and position; stick height, tilt range and top; the size of the four button families; the battery size. |
+| **Case rig** (only in the case rig scenes `GripV rig`, `GripX dualsense rig`, `GripX xbox rig`) | the `use rig` switch, **Back to original** (every handle back to rest), **Save shape / Load shape** (handle positions as a `.json` preset), the R2/R4 press angle read-out and, in GripV, the mock-up STL export. No sliders: shape the grip by dragging the handles (G move, R turn, S scale; Alt+G / Alt+R / Alt+S put one back), and change numbers in the parameter nodes. Switching to a rig scene sets `variant` like the GripV and GripX scenes do (`GripX dualsense rig` sets GripD, `GripX xbox rig` GripX). Each rig scene has a workspace of the same name; see [Rig workspaces](#rig-workspaces). |
+| **Layers** (closed at first) | the parameter layers, top (wins) first, greyed when off for the current settings, and three tools, each in a small dialog: **New layer** copies any layer under a new name (single-user copies of its part groups, renamed `<name> <part> parameters`), adds its `<name> layer` group and flag, a `variant` menu item and `<name> layer controls` with GripV's frames, and puts it on top of the variant layers. **On top of** picks the variant it builds on: the new variant turns on that variant's layers and gives its `variant index`, so the case, rig and bakes build it the same way. **Purge same values** removes from a layer every value equal to what another layer (and the layers under it) gives, so only real overrides stay; parts left empty leave the layer and their frame stays empty. **Delete layer** removes a layer with its groups, flag and menu item (not the root layer GripV, and not a flag other groups read). |
 | **Release** (closed at first) | runs the Grip repository's `tools/release/rebuild.py` for the GripV or GripX scene in a background Blender, up to the release zips (it never publishes): **Parts** takes words of the parts to export (empty: all, `=name` an exact name, `"=abxy cap up"` in quotes for a name with spaces), with suggestions while typing and a live line showing which objects they pick, **Bake** rebakes the changed case bakes (it saves Grip.blend, so revert the file afterwards). **List parts** only shows what would be exported. Save the file first: the rebuild reads it as saved. Output goes to the text block `Grip rebuild log` and to `build/rebuild.log` in the repository. |
 
-Each part box ends with a grey line that names the preset group and node it edits, and the last line of a part section names the frame of the controls panel where the rest of that part's settings are.
+Each part box ends with a grey line that names the part groups it edits, and the last line of a part section names the frame of the layer controls where the rest of that part's settings are.
 
 A greyed row means the tab will not edit that value:
 
 - **"set by …"**: the input is connected to another node, so a typed value would do nothing. Edit the node it names in the controls panel (tolerances come from `tolerance set` nodes this way).
-- **"not in this file", "node not found", "input not found"**: the name the tab looks for is not there, for example after a rename.
-- **"several nodes, use the controls panel"** or **"preset not resolved"**: the tab could not tell for sure which node the preset uses, so it does not guess.
+- **"no layer sets this value"**: no layer that is on has that value, for example after a rename.
+- **"preset not resolved"**: a preset menu is driven by a link, so the tab does not guess which preset is used.
 
 ## Keep variant in step with the scene
 
 Which controller is built is decided by the global `variant`, not by the scene you look at. If they differ, the GripX scene shows GripX parts built from GripV numbers, which looks broken.
 
 - **Match variant to scene** (Controller panel) sets `variant` to the scene you are in, once.
-- **Keep variant in step with the scene** (Controller panel, also in the add-on preferences, on by default) does it for you. It checks whenever you switch scene or workspace, and once after opening the file, and sets `variant` to the scene the window shows when that is `GripV` or `GripX`. It replaces the `Auto sync workspaces` text block, so you no longer need to run that script.
+- **Keep variant in step with the scene** (Controller panel, also in the add-on preferences, on by default) does it for you. It checks whenever you switch scene or workspace, and once after opening the file, and sets `variant` to the scene the window shows when that is `GripV` or `GripX`. A variant built on GripX (GripD, or a new one) stays as it is in the GripX scene. It replaces the `Auto sync workspaces` text block, so you no longer need to run that script.
 
 The sync only writes when the value is different. When two windows show GripV and GripX at the same time it does nothing, because it cannot tell which one you mean; use the button then. The export presets set `variant` themselves, so exports never depend on it.
 
@@ -64,31 +65,25 @@ Grip.blend has a workspace per case rig scene: `GripV rig`, `GripX dualsense rig
 
 ## How it finds the nodes (for contributors)
 
-The tab looks everything up by name, as spelled in the file. The names live in tables at the top of `resolve.py`:
+The tab looks everything up by name, as spelled in the file. `layers.py` reads the layer system Grip's `scripts/parameters/variant_layers.py` built:
 
-- `PART_GROUPS`: the preset group of each part for GripV and GripX (`GripV lever R1L1` has two spaces).
-- `SECTIONS`: which constructor inputs each part section shows.
-- `GLOBAL_INPUTS`: the inputs of `global` › `global parameters`.
+- `part layers`: one Join Bundle of every `<layer> layer` group; the first link (shown on top) wins. That order is the layer stack.
+- `<layer> layer`: a Combine named after the layer gathers the part groups (`<layer> <part> parameters`); a Switch passes it while the layer's flag (a `global outputs` output) is on. The root layer GripV has no flag.
+- `global parameters`: each flag is a Combine Bundle item fed from the `variant` (or `board`) Menu Switch, maybe through Boolean Math. The tab evaluates that with the current menu values to know which layers are on.
+- A part group is plain Combine Bundles. A value is a Combine item; a preset menu (GripX sticks) is a Menu Switch of Combines, and the selected one wins. A value linked from a Menu Switch with its own menu (stick top shape) is edited on that menu.
 
-A preset group can hold several nodes made from the same constructor. The tab picks the one that is used:
-
-1. Only nodes whose output reaches the group output count. Unconnected leftovers, like the GripX cover nodes in frame "battery", are skipped. Nodes in frame "SNES" are never shown.
-2. If two connected nodes remain (GripX triggers and bumpers, one per style), it takes the node that the `gripD` *Switch* passes on for the current style (False = xbox, True = dualsense). Without such a switch it takes the node in the frame labelled "GripX" (xbox) or "GripD" (dualsense).
-3. GripX sticks pick a whole preset with a *Menu Switch*. The tab reads the selected item from the *Menu* node that drives it (`stick menu`, `Menu`), follows that item's input back to its *Join Bundle* and shows the constructors linked into it. It also shows the preset menu itself, so you can switch presets from the tab. That menu is a *Menu* node, not a group node, so `blender_tracking` does not record it in `tracking.json`.
-
-If any step finds nothing, or more than one node, the row is greyed with the reason instead.
+`SECTIONS` in `resolve.py` lists the values each part section shows by bundle item name (a tuple holds old spellings too, such as `stick heght`).
 
 The code is split so the lookups can be tested without drawing:
 
 | File | Job |
 |---|---|
+| `layers.py` | reads the layer stack and flags, and the layer tools (new, purge, delete). |
 | `resolve.py` | the name tables and the lookups. Reads only, except `set_variant`. |
 | `ui.py` | the panels, the operators and the preferences. Drawing never writes and never raises; an unexpected error becomes a line in the panel. Each setting's name is a flat button (`grip.input_info`) whose tooltip is the description of the group input, because a plain field in a sidebar would only show Blender's generic socket tooltip. |
 | `sync.py` | the variant sync: a message bus subscription on window scene and workspace switches, renewed after every file load. |
 
-**After renaming** a group, node or input in Grip.blend, update the tables in `resolve.py` and run the tests. The tests check every name against `blender/tracking.json`, so a rename that is saved in the file but not in the tables fails there.
-
-To **add a field**, add a `FieldSpec` to a block in `SECTIONS` (or a name to one of the global tuples) and run the tests.
+To **add a field**, add a value name to a block in `SECTIONS` (or a name to one of the global tuples) and run the tests.
 
 ## Tests
 
@@ -96,7 +91,7 @@ To **add a field**, add a `FieldSpec` to a block in `SECTIONS` (or a name to one
 python -I tests/test_grip_controls.py
 ```
 
-The tests run on the dev PC; GitHub CI doesn't run them on push. When the PC is offline, the manual `fallback.yml` workflow runs them with the `bpy` module (without a Grip clone, so the two tracking.json groups are skipped there). The tests live in this repository only; they are not copied into Grip. Use a Python with the `bpy` module of Blender 5.2 or newer. The tests do not open Grip.blend. They build node groups named like the real ones, enable the add-on from the `extensions/` folder the way a user does, and check what the panels find and draw, that drawing writes nothing, the variant sync and the clean-up when the add-on is disabled. Two groups follow the real file through Grip's `blender/tracking.json` (set `GRIP_REPO` to your Grip clone, or keep it next to this repository as `../Grip`; without it they are skipped): one checks that every path the add-on reads exists there, the other rebuilds the preset groups from the recorded nodes and links and runs the add-on's lookups on that real wiring (which trigger, bumper and cover node is used, every GripX stick preset, which inputs are linked).
+The tests run on the dev PC; GitHub CI doesn't run them on push. When the PC is offline, the manual `fallback.yml` workflow runs them with the `bpy` module . The tests live in this repository only; they are not copied into Grip. Use a Python with the `bpy` module of Blender 5.2 or newer. The tests do not open Grip.blend. They build a small file shaped like its parameter layers (variant and board menus, flags, part groups, layer groups, `part layers`, layer controls), enable the add-on from the `extensions/` folder the way a user does, and check which layers are on, which layer each field edits, that drawing writes nothing, the variant sync, the layer tools and the clean-up when the add-on is disabled.
 
 ## License
 
