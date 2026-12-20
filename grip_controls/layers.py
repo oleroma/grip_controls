@@ -495,7 +495,7 @@ def build_controls(layer, parts):
         t = spots.get(part)
         n = dst.nodes.new("GeometryNodeGroup")
         n.node_tree = pg
-        n.name = n.label = pg.name
+        n.name = pg.name                  # no label: the node shows its group
         n.hide, n.width = True, NODE_W
         if t is not None and t.parent is not None and t.parent.name in frames:
             fr = frames[t.parent.name]
