@@ -15,8 +15,8 @@ from . import layers
 
 GLOBAL_GROUP = "global"
 GLOBAL_NODE = "global parameters"
-BASE_VARIANTS = ("GripV", "GripX")   # the variants with their own scene; others show in the scene of the
-                                     # base variant they share a variant index with (GripD -> GripX)
+BASE_VARIANTS = ("GripV", "GripX")   # the variants others are built on (GripD on GripX); a variant without a
+                                     # scene of its own shows in its base variant's scene
 
 # Global settings on 'global' > 'global parameters', grouped as the panels show them
 CONTROLLER_INPUTS = ("variant", "board", "body type")
@@ -137,12 +137,10 @@ def variants():
 
 
 def variant_for_scene(scene_name):
-    """The base variant a scene shows: the scenes GripV and GripX are named after it; a rig scene ('GripD rig')
-    shows the base variant its variant is built on (GripX)."""
-    if scene_name in BASE_VARIANTS:
+    """The variant a scene shows: a scene named after a variant ('GripV', 'GripD') or its rig scene ('GripD rig')."""
+    if scene_name in variants():
         return scene_name
-    exact = variant_for_rig_scene(scene_name)
-    return family(exact) if exact is not None else None
+    return variant_for_rig_scene(scene_name)
 
 
 def variant_for_rig_scene(scene_name):
@@ -154,12 +152,14 @@ def variant_for_rig_scene(scene_name):
 
 
 def shows(scene_name, variant):
-    """The scene can show this variant as it is: its base variant, or one built on it (GripD in GripX)."""
-    exact = variant_for_rig_scene(scene_name)
-    if exact is not None:
-        return variant == exact
+    """The scene can show this variant as it is: its own variant, or, in a variant's main scene, a variant built on
+    it that has no scene of its own (a new layer 'GripK' on top of GripX shows in GripX)."""
     target = variant_for_scene(scene_name)
-    return target is None or family(variant) == target
+    if target is None or variant == target:
+        return True
+    if variant is None or variant in bpy.data.scenes or scene_name != target:
+        return False
+    return family(variant) == target
 
 
 def set_variant(value):

@@ -50,7 +50,7 @@ def is_rig_workspace(name):
 
 
 def rig_workspaces(variant):
-    """The rig workspaces of the variants built on a base variant (GripX: GripD rig, GripX rig), sorted by name."""
+    """The rig workspaces of a variant ('GripD' -> 'GripD rig')."""
     return sorted((ws for ws in bpy.data.workspaces
                    if is_rig_workspace(ws.name) and resolve.variant_for_scene(ws.name) == variant),
                   key=lambda ws: ws.name)

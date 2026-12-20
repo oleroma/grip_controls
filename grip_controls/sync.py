@@ -49,9 +49,8 @@ def sync_scene(scene):
     if scene is None or not resolve.is_grip_file():
         return False
     if resolve.shows(scene.name, resolve.current_variant()):
-        return False                      # GripD in the GripX scene stays GripD
-    target = resolve.variant_for_rig_scene(scene.name) or resolve.variant_for_scene(scene.name)
-    return resolve.set_variant(target)
+        return False                      # a variant without its own scene stays in its base variant's scene
+    return resolve.set_variant(resolve.variant_for_scene(scene.name))
 
 
 def sync_from_windows(context):
@@ -63,10 +62,7 @@ def sync_from_windows(context):
     current = resolve.current_variant()
     grip = [n for n in names if resolve.variant_for_scene(n) is not None]
     if not grip or all(resolve.shows(n, current) for n in grip):
-        return False                      # every Grip scene shown can show the current variant (GripD in GripX)
-    exact = {resolve.variant_for_rig_scene(n) for n in grip} - {None}
-    if len(exact) == 1:                    # a GripX case rig scene picks its own variant
-        return resolve.set_variant(exact.pop())
+        return False                      # every Grip scene shown can show the current variant
     return resolve.set_variant(target_variant(names))
 
 

@@ -447,6 +447,13 @@ class GripControlsTest(unittest.TestCase):
         self.assertFalse(r.shows("GripX rig", "GripD"))
         self.assertTrue(r.shows("source", "GripD"))
         self.assertEqual(r.variant_for_rig_scene("GripD rig"), "GripD")
+        scene = bpy.data.scenes.new("GripD")          # GripD with a scene of its own: GripX no longer shows it
+        try:
+            self.assertFalse(r.shows("GripX", "GripD"))
+            self.assertTrue(r.shows("GripD", "GripD"))
+            self.assertEqual(r.variant_for_scene("GripD"), "GripD")
+        finally:
+            bpy.data.scenes.remove(scene)
 
     def test_body_inputs_follow_family(self):
         r = self.resolve
@@ -810,8 +817,7 @@ class RigWorkspacesTest(unittest.TestCase):
                     workspace=bpy.data.workspaces[workspace], scene=bpy.data.scenes[scene]))
                 return [(e[3], e[4].workspace) for e in log if e[0] == "operator"]
 
-            self.assertEqual(buttons("GripV", "GripX"), [("GripD rig", "GripD rig"),
-                                                          ("GripX rig", "GripX rig")])
+            self.assertEqual(buttons("GripV", "GripX"), [("GripX rig", "GripX rig")])
             self.assertEqual(buttons("GripV", "GripV"), [("GripV rig", "GripV rig")])
             self.assertEqual(buttons("GripV rig", "GripV rig"), [("Back to GripV", "GripV")])
             self.assertEqual(buttons("GripX rig", "GripV rig"), [])          # no GripX workspace to go back to
