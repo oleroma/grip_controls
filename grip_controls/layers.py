@@ -531,7 +531,7 @@ def add_controls_row(controls):
     ref = rows[0]
     n = g.nodes.new("GeometryNodeGroup")
     n.node_tree = controls
-    n.name = n.label = controls.name
+    n.name = controls.name            # no label: the node shows its group
     n.parent = ref.parent
     n.hide, n.width = ref.hide, ref.width
     rig = [r for r in rows if not r.node_tree.name.endswith(" layer controls")]
