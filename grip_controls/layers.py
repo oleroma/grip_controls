@@ -422,7 +422,7 @@ def build_layer_group(layer, parts, flag):
     gi = g.nodes.new("NodeGroupInput")
     gi.location = (-600, 300)
     top = g.nodes.new("NodeCombineBundle")
-    top.name = top.label = layer
+    top.name = layer                       # no label: a copied layer needs no renaming inside
     top.bundle_items.clear()
     for i, (part, pg) in enumerate(parts.items()):
         n = g.nodes.new("GeometryNodeGroup")
