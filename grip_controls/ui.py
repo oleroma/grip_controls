@@ -418,7 +418,7 @@ class GripControlsPreferences(bpy.types.AddonPreferences):
 
     pick_rig: bpy.props.BoolProperty(
         name="Pick the rig in rig workspaces",
-        description="When you switch to a rig workspace (GripV rig, GripX dualsense rig, GripX xbox rig) and another "
+        description="When you switch to a rig workspace (GripV rig, GripX rig, GripD rig) and another "
                     "object is active there, make the case rig active in Pose Mode, so the handles can be dragged",
         default=True,
     )

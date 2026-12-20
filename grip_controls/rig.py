@@ -1,5 +1,6 @@
-"""Case rig: the 'Case rig' panel of the Grip tab, for the rig scenes of Grip.blend ('GripV rig', 'parts rig',
-'GripX dualsense rig', 'GripX xbox rig'), and the rig workspaces of the same names.
+"""Case rig: the 'Case rig' panel of the Grip tab, for the rig scenes of Grip.blend ('GripV rig', 'GripX rig',
+'GripD rig'), and the rig workspaces of the same names. Each rig scene holds its variant's case rig (the grip
+shape) and the shared parts rig (sticks, R2/R4, R1; see parts_rig.py): the panel works on both.
 
 The handles in the viewport are the controls: drag (G), turn (R) or scale (S) them, and Alt+G / Alt+R / Alt+S put
 one back. This panel only adds what handles can't do: the 'use rig' switch, putting every handle back, shape
@@ -29,35 +30,34 @@ def rig_obj(context):
     return scene_rig(context.scene)
 
 
+def scene_rigs(scene):
+    """The rig armatures of a scene (they carry a rest pose): the case rig first, the parts rig last."""
+    rigs = [ob for ob in (scene.objects if scene is not None else [])
+            if ob.type == 'ARMATURE' and "rest_pose" in ob]
+    return sorted(rigs, key=lambda ob: ob.name == parts_rig.RIG)
+
+
 def scene_rig(scene):
-    """The case rig armature of a scene, or None."""
-    for ob in (scene.objects if scene is not None else []):
-        if ob.type == 'ARMATURE' and "rest_pose" in ob:
-            return ob
-    return None
+    """The case rig armature of a scene (else its parts rig), or None."""
+    rigs = scene_rigs(scene)
+    return rigs[0] if rigs else None
 
 
 # ---------------------------------------------------------------- rig workspaces
 def is_rig_workspace(name):
-    """A rig workspace is named after its rig scene: '<variant> ... rig' ('GripV rig', 'GripX xbox rig'), or the
-    parts rig's ('parts rig')."""
-    if name == parts_rig.RIG:
-        return True
-    variant = resolve.variant_for_scene(name)
-    return variant is not None and name != variant
+    """A rig workspace is named after its rig scene: '<variant> rig' ('GripV rig', 'GripD rig')."""
+    return resolve.variant_for_rig_scene(name) is not None
 
 
 def rig_workspaces(variant):
-    """The rig workspaces of a variant that are in the file, sorted by name."""
+    """The rig workspaces of the variants built on a base variant (GripX: GripD rig, GripX rig), sorted by name."""
     return sorted((ws for ws in bpy.data.workspaces
                    if is_rig_workspace(ws.name) and resolve.variant_for_scene(ws.name) == variant),
                   key=lambda ws: ws.name)
 
 
 def rig_workspace_label(ws):
-    """'GripX xbox rig' -> 'xbox rig', 'GripV rig' -> 'GripV rig': short enough for a row of buttons."""
-    words = ws.name.split(" ")
-    return " ".join(words[1:]) if len(words) > 2 else ws.name
+    return ws.name
 
 
 def pick_rig(window):
@@ -80,7 +80,9 @@ def pick_rig(window):
         if active is not None and active != rig and active.mode != 'OBJECT':
             with bpy.context.temp_override(**override, active_object=active, object=active):
                 bpy.ops.object.mode_set(mode='OBJECT')
-        rig.select_set(True, view_layer=vl)
+        for other in scene_rigs(scene):        # the parts rig too: both rigs' handles can be dragged
+            if other.name in vl.objects and other.visible_get(view_layer=vl):
+                other.select_set(True, view_layer=vl)
         vl.objects.active = rig
         with bpy.context.temp_override(**override, active_object=rig, object=rig):
             bpy.ops.object.mode_set(mode='POSE')
@@ -246,8 +248,8 @@ class GRIP_OT_rig_reset_all(bpy.types.Operator):
         return rig_obj(context) is not None
 
     def execute(self, context):
-        rig = rig_obj(context)
-        apply_pose(rig, rest_pose(rig))
+        for rig in scene_rigs(context.scene):
+            apply_pose(rig, rest_pose(rig))
         return {'FINISHED'}
 
 
@@ -268,9 +270,13 @@ class GRIP_OT_rig_save_shape(bpy.types.Operator):
         return {'RUNNING_MODAL'}
 
     def execute(self, context):
-        rig = rig_obj(context)
+        rigs = scene_rigs(context.scene)
+        handles = {}
+        for rig in rigs:                     # handle names don't repeat across the case rig and the parts rig
+            handles.update(current_pose(rig))
         with open(self.filepath, "w") as f:
-            json.dump({SHAPE_TAG: 1, "rig": rig.name, "handles": current_pose(rig)}, f, indent=1)
+            json.dump({SHAPE_TAG: 1, "rig": rigs[0].name, "rigs": [r.name for r in rigs], "handles": handles},
+                      f, indent=1)
         self.report({'INFO'}, "Saved " + self.filepath)
         return {'FINISHED'}
 
@@ -299,7 +305,8 @@ class GRIP_OT_rig_load_shape(bpy.types.Operator):
         except (OSError, ValueError, KeyError) as e:
             self.report({'ERROR'}, f"Not a shape preset: {e}")
             return {'CANCELLED'}
-        apply_pose(rig_obj(context), pose)
+        for rig in scene_rigs(context.scene):   # each rig takes the handles it has (older shapes too)
+            apply_pose(rig, pose)
         return {'FINISHED'}
 
 
@@ -374,14 +381,16 @@ class VIEW3D_PT_grip_case_rig(bpy.types.Panel):
             col.label(text="Drag the handles: G move, R turn, S scale")
             col.label(text="Alt+G / Alt+R / Alt+S put one back")
             layout.operator(GRIP_OT_rig_reset_all.bl_idname, icon='LOOP_BACK')
-            if rig == parts_rig.rig_object():
+            parts = parts_rig.rig_object()
+            if parts is not None and parts in scene_rigs(context.scene):
                 row = layout.row(align=True)
-                row.label(text=f"For {rig.get('placed', '?')}", icon='PIVOT_CURSOR')
+                row.label(text=f"Part handles for {parts.get('placed', '?')}", icon='PIVOT_CURSOR')
                 row.operator(parts_rig.GRIP_OT_parts_rig_place.bl_idname, text="", icon='FILE_REFRESH')
             row = layout.row(align=True)
             row.operator(GRIP_OT_rig_save_shape.bl_idname, icon='EXPORT')
             row.operator(GRIP_OT_rig_load_shape.bl_idname, icon='IMPORT')
 
+            rig = next((r for r in scene_rigs(context.scene) if "R2 button top" in r.pose.bones), rig)
             if "R2 button top" in rig.pose.bones:
                 lim = float(rig.get("max press angle", 30.0))
                 box = layout.box()
@@ -397,7 +406,8 @@ class VIEW3D_PT_grip_case_rig(bpy.types.Panel):
                 box.prop(rig, '["max press angle"]', text="Warn above (deg)")
 
             coll = bpy.data.collections.get(MOCK_COLL)
-            if coll is not None and coll.name in {c.name for c in rig.users_collection[0].children}:
+            case = rig_obj(context)
+            if coll is not None and coll.name in {c.name for c in case.users_collection[0].children}:
                 box = layout.box()
                 box.label(text="Mock-up print")
                 box.prop(coll, "hide_viewport", text="Hide mock-up (faster posing)", toggle=True)
@@ -413,15 +423,13 @@ def draw_workspace_buttons(layout, context):
     if ws is None or context.scene is None:
         return
     if is_rig_workspace(ws.name):
-        variant = resolve.variant_for_scene(ws.name) or resolve.family(resolve.current_variant())
+        variant = resolve.variant_for_scene(ws.name)
         if variant in bpy.data.workspaces:
             op = layout.operator(GRIP_OT_open_workspace.bl_idname, text=f"Back to {variant}", icon='BACK')
             op.workspace = variant
         return
     variant = resolve.variant_for_scene(context.scene.name)
     rigs = rig_workspaces(variant) if variant else []
-    if variant and parts_rig.RIG in bpy.data.workspaces:
-        rigs.append(bpy.data.workspaces[parts_rig.RIG])
     if not rigs:
         return
     row = layout.row(align=True)

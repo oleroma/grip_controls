@@ -443,10 +443,10 @@ class GripControlsTest(unittest.TestCase):
         self.assertEqual(r.family("GripD"), "GripX")
         self.assertTrue(r.shows("GripX", "GripD"))
         self.assertFalse(r.shows("GripV", "GripD"))
-        self.assertTrue(r.shows("GripX dualsense rig", "GripD"))
-        self.assertFalse(r.shows("GripX xbox rig", "GripD"))
+        self.assertTrue(r.shows("GripD rig", "GripD"))
+        self.assertFalse(r.shows("GripX rig", "GripD"))
         self.assertTrue(r.shows("source", "GripD"))
-        self.assertEqual(r.variant_for_rig_scene("GripX dualsense rig"), "GripD")
+        self.assertEqual(r.variant_for_rig_scene("GripD rig"), "GripD")
 
     def test_body_inputs_follow_family(self):
         r = self.resolve
@@ -714,7 +714,7 @@ class PartsRigTest(unittest.TestCase):
 
 
 class RigWorkspacesTest(unittest.TestCase):
-    """The rig workspaces ('GripV rig', 'GripX dualsense rig', 'GripX xbox rig', one per rig scene): buttons to
+    """The rig workspaces ('GripV rig', 'GripD rig', 'GripX rig', one per rig scene): buttons to
     them and back, and the rig picked in Pose Mode when another object was left active."""
 
     @classmethod
@@ -735,7 +735,7 @@ class RigWorkspacesTest(unittest.TestCase):
     def tearDown(self):
         for ob in self.made:
             bpy.data.objects.remove(ob)
-        for name in ("GripV rig", "GripX xbox rig"):
+        for name in ("GripV rig", "GripX rig"):
             if name in bpy.data.scenes:
                 bpy.data.scenes.remove(bpy.data.scenes[name])
 
@@ -758,9 +758,9 @@ class RigWorkspacesTest(unittest.TestCase):
 
     def test_names(self):
         r = self.rig
-        for name, is_rig in (("GripV rig", True), ("GripX dualsense rig", True), ("GripX xbox rig", True),
+        for name, is_rig in (("GripV rig", True), ("GripD rig", True), ("GripX rig", True),
                              ("GripV", False), ("GripX", False), ("source", False), ("Layout", False),
-                             ("GripR1 rig", False), ("parts rig", True)):
+                             ("GripR1 rig", False)):
             with self.subTest(name=name):
                 self.assertEqual(r.is_rig_workspace(name), is_rig)
 
@@ -778,12 +778,12 @@ class RigWorkspacesTest(unittest.TestCase):
 
     def test_pick_rig_needs_grip_file_and_rig(self):
         r = self.rig
-        scene, vl, arm, mesh = self.rig_scene("GripX xbox rig")
+        scene, vl, arm, mesh = self.rig_scene("GripX rig")
         arm.hide_set(True, view_layer=vl)
-        self.assertFalse(r.pick_rig(self.window("GripX xbox rig", scene, vl)))             # hidden rig: leave it
+        self.assertFalse(r.pick_rig(self.window("GripX rig", scene, vl)))             # hidden rig: leave it
         arm.hide_set(False, view_layer=vl)
         clear_fixture()
-        self.assertFalse(r.pick_rig(self.window("GripX xbox rig", scene, vl)))             # not Grip.blend
+        self.assertFalse(r.pick_rig(self.window("GripX rig", scene, vl)))             # not Grip.blend
         self.assertEqual(vl.objects.active, mesh)
 
     def test_workspace_buttons(self):
@@ -793,7 +793,7 @@ class RigWorkspacesTest(unittest.TestCase):
         r = self.rig
         made = []
         try:
-            for name in ("GripV", "GripV rig", "GripX dualsense rig", "GripX xbox rig"):
+            for name in ("GripV", "GripV rig", "GripD rig", "GripX rig"):
                 before = set(bpy.data.workspaces)
                 with bpy.context.temp_override(window=window, workspace=window.workspace):
                     bpy.ops.workspace.duplicate()
@@ -810,11 +810,11 @@ class RigWorkspacesTest(unittest.TestCase):
                     workspace=bpy.data.workspaces[workspace], scene=bpy.data.scenes[scene]))
                 return [(e[3], e[4].workspace) for e in log if e[0] == "operator"]
 
-            self.assertEqual(buttons("GripV", "GripX"), [("dualsense rig", "GripX dualsense rig"),
-                                                          ("xbox rig", "GripX xbox rig")])
+            self.assertEqual(buttons("GripV", "GripX"), [("GripD rig", "GripD rig"),
+                                                          ("GripX rig", "GripX rig")])
             self.assertEqual(buttons("GripV", "GripV"), [("GripV rig", "GripV rig")])
             self.assertEqual(buttons("GripV rig", "GripV rig"), [("Back to GripV", "GripV")])
-            self.assertEqual(buttons("GripX xbox rig", "GripV rig"), [])          # no GripX workspace to go back to
+            self.assertEqual(buttons("GripX rig", "GripV rig"), [])          # no GripX workspace to go back to
             self.assertEqual(buttons("GripV", "source"), [])
             with bpy.context.temp_override(window=window):
                 self.assertEqual(bpy.ops.grip.open_workspace(workspace="no such workspace"), {'CANCELLED'})

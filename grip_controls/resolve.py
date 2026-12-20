@@ -137,24 +137,19 @@ def variants():
 
 
 def variant_for_scene(scene_name):
-    """The base variant a scene shows: the scenes GripV and GripX are named after it, and so are the case rig
-    scenes ('GripV rig', 'GripX dualsense rig', 'GripX xbox rig')."""
+    """The base variant a scene shows: the scenes GripV and GripX are named after it; a rig scene ('GripD rig')
+    shows the base variant its variant is built on (GripX)."""
     if scene_name in BASE_VARIANTS:
         return scene_name
-    words = scene_name.split(" ")
-    if len(words) > 1 and words[-1] == "rig" and words[0] in BASE_VARIANTS:
-        return words[0]
-    return None
-
-
-RIG_SCENE_VARIANT = {"dualsense": "GripD", "xbox": "GripX"}
+    exact = variant_for_rig_scene(scene_name)
+    return family(exact) if exact is not None else None
 
 
 def variant_for_rig_scene(scene_name):
-    """The variant a GripX case rig scene shows ('GripX dualsense rig' -> 'GripD'), or None."""
+    """The variant a rig scene shows ('GripV rig' -> 'GripV', 'GripD rig' -> 'GripD'), or None."""
     words = scene_name.split(" ")
-    if len(words) == 3 and words[0] == "GripX" and words[2] == "rig":
-        return RIG_SCENE_VARIANT.get(words[1])
+    if len(words) == 2 and words[1] == "rig" and words[0] in variants():
+        return words[0]
     return None
 
 
