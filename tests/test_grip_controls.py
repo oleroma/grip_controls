@@ -606,6 +606,113 @@ class UnregisterTest(unittest.TestCase):
         self.assertFalse(bpy.app.timers.is_registered(sync._sync_later))
 
 
+class PartsRigTest(unittest.TestCase):
+    """The parts rig: sockets placed where the variant has each part, moved by the board's footprint offset."""
+
+    @classmethod
+    def setUpClass(cls):
+        enable_addon()
+        cls.pr = submodule("parts_rig")
+
+    @classmethod
+    def tearDownClass(cls):
+        clear_fixture()
+        disable_addon()
+
+    def setUp(self):
+        self.window = bpy.context.window_manager.windows[0] if bpy.context.window_manager.windows else None
+        if self.window is None:
+            self.skipTest("no window in this build")
+        clear_fixture()
+        build_fixture()
+        self.dir = tempfile.mkdtemp(prefix="grip_parts_rig_")
+        self.addCleanup(shutil.rmtree, self.dir, ignore_errors=True)
+        os.makedirs(os.path.join(self.dir, "boards"))
+        self.board("alpakka", {"left_stick": (-23.5, -40.0)})
+        self.board("osumgp", {"left_stick": (-48.7956, -18.995)})
+        self.rig = self.make_rig()
+        bpy.ops.wm.save_as_mainfile(filepath=os.path.join(self.dir, "Grip.blend"))
+        self.rig = bpy.data.objects[self.pr.RIG]
+
+    def tearDown(self):
+        if self.window is not None:
+            ob = bpy.data.objects.get(self.pr.RIG)
+            if ob is not None:
+                bpy.data.objects.remove(ob)
+            if "parts rig" in bpy.data.scenes:
+                bpy.data.scenes.remove(bpy.data.scenes["parts rig"])
+
+    def board(self, name, rows):
+        with open(os.path.join(self.dir, "boards", f"{name}.csv"), "w") as f:
+            f.write("x,y,rot,bottom,present,thickness\n")
+            for row in self.pr.BOARD_NAMES:
+                x, y = rows.get(row, (0.0, 0.0))
+                f.write(f"{x},{y},0,0,1,1.6\n")
+
+    def make_rig(self):
+        from mathutils import Matrix
+        scene = bpy.data.scenes.new("parts rig")
+        rig = bpy.data.objects.new(self.pr.RIG, bpy.data.armatures.new(self.pr.RIG))
+        scene.collection.objects.link(rig)
+        self.window.scene = scene
+        vl = scene.view_layers[0]
+        vl.objects.active = rig
+        ctx = dict(window=self.window, scene=scene, view_layer=vl, active_object=rig, object=rig)
+        with bpy.context.temp_override(**ctx):
+            bpy.ops.object.mode_set(mode='EDIT')
+            eb = rig.data.edit_bones
+            for name in ("StickL top", "R2 button top", "R2 arch"):
+                s, h = eb.new(name + " socket"), eb.new(name)
+                for b in (s, h):
+                    b.head, b.tail, b.roll = (0, 0, 0), (0, 1, 0), 0.0
+                h.parent = s
+            eb["R2 arch socket"].parent = eb["R2 button top"]
+            bpy.ops.object.mode_set(mode='OBJECT')
+        con = rig.pose.bones["StickL top"].constraints.new('LIMIT_LOCATION')
+        con.name = "stay in range"
+
+        def spot(x, y, z, **extra):
+            return dict(matrix=[v for row in Matrix.Translation((x, y, z)) for v in row], **extra)
+        rig["sockets"] = json.dumps({
+            "0": {"StickL top": spot(-23.5, -52.5, 68.22, constraints={"stay in range": {"max_y": 5.0}}),
+                  "R2 button top": spot(37.0, -24.0, 20.0), "R2 arch": spot(38.0, -25.0, 15.0, parent="R2 button top")},
+            "1": {"StickL top": spot(-23.5, -52.5, 61.2, constraints={"stay in range": {"max_y": 3.0}}),
+                  "R2 button top": spot(49.0, -6.0, 25.0), "R2 arch": spot(49.0, -8.0, 20.0, parent="R2 button top")},
+        })
+        rig["board rows"] = json.dumps({"StickL top": "left_stick", "R2 button top": "right_trigger",
+                                        "R2 arch": "right_trigger"})
+        return rig
+
+    def socket(self, name):
+        return tuple(round(v, 4) for v in self.rig.pose.bones[name + " socket"].matrix_basis.translation)
+
+    def test_variant_spots(self):
+        self.assertTrue(self.pr.place(self.rig, "GripV", "alpakka"))
+        self.assertEqual(self.socket("StickL top"), (-23.5, -52.5, 68.22))
+        self.assertAlmostEqual(self.rig.pose.bones["StickL top"].constraints[0].max_y, 5.0)
+        self.assertFalse(self.pr.place(self.rig, "GripV", "alpakka"))       # nothing differs: no write
+        self.pr.place(self.rig, "GripX", "alpakka")
+        self.assertEqual(self.socket("StickL top"), (-23.5, -52.5, 61.2))
+        self.assertAlmostEqual(self.rig.pose.bones["StickL top"].constraints[0].max_y, 3.0)
+        self.pr.place(self.rig, "GripD", "alpakka")                         # GripD has GripX's variant index? else GripV
+        self.assertIn(self.socket("StickL top")[2], (61.2, 68.22))
+        self.assertEqual(self.rig["placed"], "GripD on alpakka")
+
+    def test_board_moves_sockets(self):
+        self.pr.place(self.rig, "GripX", "osumgp")
+        self.assertEqual(self.socket("StickL top"), (-48.7956, -31.495, 61.2))
+        # R2's footprint is the same on both boards here, so R2 stays
+        self.assertEqual(self.socket("R2 button top"), (49.0, -6.0, 25.0))
+
+    def test_child_socket_follows_its_handle(self):
+        self.pr.place(self.rig, "GripX", "alpakka")
+        bpy.context.view_layer.update()
+        self.rig.pose.bones["R2 button top"].location = (1.0, 2.0, 3.0)
+        self.window.scene.view_layers[0].update()
+        world = self.rig.pose.bones["R2 arch socket"].matrix.translation
+        self.assertEqual(tuple(round(v, 4) for v in world), (50.0, -6.0, 23.0))
+
+
 class RigWorkspacesTest(unittest.TestCase):
     """The rig workspaces ('GripV rig', 'GripX dualsense rig', 'GripX xbox rig', one per rig scene): buttons to
     them and back, and the rig picked in Pose Mode when another object was left active."""
@@ -653,7 +760,7 @@ class RigWorkspacesTest(unittest.TestCase):
         r = self.rig
         for name, is_rig in (("GripV rig", True), ("GripX dualsense rig", True), ("GripX xbox rig", True),
                              ("GripV", False), ("GripX", False), ("source", False), ("Layout", False),
-                             ("GripR1 rig", False)):
+                             ("GripR1 rig", False), ("parts rig", True)):
             with self.subTest(name=name):
                 self.assertEqual(r.is_rig_workspace(name), is_rig)
 

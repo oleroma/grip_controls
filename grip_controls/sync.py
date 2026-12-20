@@ -6,7 +6,7 @@ in a window (never on every depsgraph update and never from a draw call), and on
 import bpy
 from bpy.app.handlers import persistent
 
-from . import resolve, rig
+from . import parts_rig, resolve, rig
 
 _OWNER = object()  # message bus owner of the subscriptions
 
@@ -90,6 +90,8 @@ def _pick_later():
 
 def _sync_later():
     _on_window_change()
+    parts_rig.subscribe()         # after a load the global node is there to subscribe to
+    parts_rig.place_safely()
     return None  # run once
 
 
@@ -123,6 +125,7 @@ def register():
 
 def unregister():
     bpy.msgbus.clear_by_owner(_OWNER)
+    parts_rig.unsubscribe()
     if _on_load in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_on_load)
     for timer in (_sync_later, _pick_later):

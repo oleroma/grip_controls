@@ -1,4 +1,4 @@
-"""Case rig: the 'Case rig' panel of the Grip tab, for the rig scenes of Grip.blend ('GripV rig',
+"""Case rig: the 'Case rig' panel of the Grip tab, for the rig scenes of Grip.blend ('GripV rig', 'parts rig',
 'GripX dualsense rig', 'GripX xbox rig'), and the rig workspaces of the same names.
 
 The handles in the viewport are the controls: drag (G), turn (R) or scale (S) them, and Alt+G / Alt+R / Alt+S put
@@ -17,7 +17,7 @@ import os
 
 import bpy
 
-from . import resolve
+from . import parts_rig, resolve
 
 USE_RIG = "use rig"
 MOCK_COLL = "case rig mock-up"
@@ -39,7 +39,10 @@ def scene_rig(scene):
 
 # ---------------------------------------------------------------- rig workspaces
 def is_rig_workspace(name):
-    """A rig workspace is named after its rig scene: '<variant> ... rig' ('GripV rig', 'GripX xbox rig')."""
+    """A rig workspace is named after its rig scene: '<variant> ... rig' ('GripV rig', 'GripX xbox rig'), or the
+    parts rig's ('parts rig')."""
+    if name == parts_rig.RIG:
+        return True
     variant = resolve.variant_for_scene(name)
     return variant is not None and name != variant
 
@@ -371,6 +374,10 @@ class VIEW3D_PT_grip_case_rig(bpy.types.Panel):
             col.label(text="Drag the handles: G move, R turn, S scale")
             col.label(text="Alt+G / Alt+R / Alt+S put one back")
             layout.operator(GRIP_OT_rig_reset_all.bl_idname, icon='LOOP_BACK')
+            if rig == parts_rig.rig_object():
+                row = layout.row(align=True)
+                row.label(text=f"For {rig.get('placed', '?')}", icon='PIVOT_CURSOR')
+                row.operator(parts_rig.GRIP_OT_parts_rig_place.bl_idname, text="", icon='FILE_REFRESH')
             row = layout.row(align=True)
             row.operator(GRIP_OT_rig_save_shape.bl_idname, icon='EXPORT')
             row.operator(GRIP_OT_rig_load_shape.bl_idname, icon='IMPORT')
@@ -406,13 +413,15 @@ def draw_workspace_buttons(layout, context):
     if ws is None or context.scene is None:
         return
     if is_rig_workspace(ws.name):
-        variant = resolve.variant_for_scene(ws.name)
+        variant = resolve.variant_for_scene(ws.name) or resolve.family(resolve.current_variant())
         if variant in bpy.data.workspaces:
             op = layout.operator(GRIP_OT_open_workspace.bl_idname, text=f"Back to {variant}", icon='BACK')
             op.workspace = variant
         return
     variant = resolve.variant_for_scene(context.scene.name)
     rigs = rig_workspaces(variant) if variant else []
+    if variant and parts_rig.RIG in bpy.data.workspaces:
+        rigs.append(bpy.data.workspaces[parts_rig.RIG])
     if not rigs:
         return
     row = layout.row(align=True)
