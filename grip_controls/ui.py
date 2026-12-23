@@ -61,6 +61,7 @@ def draw_field(layout, field):
         label, value = split_row(layout)
         info = label.operator(GRIP_OT_input_info.bl_idname, text=field.label, emboss=False)
         info.tree, info.node, info.socket = socket.id_data.name, socket.node.name, socket.identifier
+        info.tip = field.tip
         value.prop(socket, "default_value", text="")
 
 
@@ -240,12 +241,31 @@ class VIEW3D_PT_grip_battery(GripSectionPanel, bpy.types.Panel):
     section = "battery"
 
 
+_ENUM_ITEMS = {}   # every item list a menu has shown: Blender keeps pointers to its strings, so they must stay
+
+
+def _enum_items(names, empty):
+    names = tuple(names)
+    if (names, empty) not in _ENUM_ITEMS:
+        _ENUM_ITEMS[names, empty] = [(n, n, "") for n in names] or [("", empty, "")]
+    return _ENUM_ITEMS[names, empty]
+
+
 def _layer_items(self, context):
-    return [(l, l, "") for l in layers.stack()] or [("", "(no layers)", "")]
+    return _enum_items(layers.stack(), "(no layers)")
+
+
+# The layer menus use SKIP_SAVE: Blender remembers a menu's position, which is another layer once the list changes
+PICK_LAYER = "(pick a layer)"
+
+
+def _pick_layer_items(self, context):
+    """The layers, after a first item that is none of them: nothing is picked when the dialog opens."""
+    return _enum_items([PICK_LAYER] + layers.stack(), "(no layers)")
 
 
 def _variant_items(self, context):
-    return [(v, v, "") for v in layers.variant_items()] or [("", "(no variants)", "")]
+    return _enum_items(layers.variant_items(), "(no variants)")
 
 
 class LayerOperator:
@@ -273,11 +293,11 @@ class GRIP_OT_layer_new(LayerOperator, bpy.types.Operator):
     bl_label = "New layer"
 
     source: bpy.props.EnumProperty(name="Copy", description="The layer whose part groups are copied",
-                                   items=_layer_items)
+                                   items=_layer_items, options={'SKIP_SAVE'})
     name: bpy.props.StringProperty(name="Name", description="Name of the new layer and its variant menu item",
                                    default="GripNew")
     based_on: bpy.props.EnumProperty(
-        name="On top of", items=_variant_items,
+        name="On top of", items=_variant_items, options={'SKIP_SAVE'},
         description="The new variant turns on the layers this variant turns on, and gives its variant index, so "
                     "everything that switches on the variant (case, rig, bakes) builds it the same way")
 
@@ -292,16 +312,29 @@ class GRIP_OT_layer_new(LayerOperator, bpy.types.Operator):
 
 
 class GRIP_OT_layer_purge(LayerOperator, bpy.types.Operator):
-    """Remove from a layer every value that equals what another layer (and the layers under it) gives, so the
-    layer keeps only its real overrides"""
+    """Remove from a layer every value that equals what a layer under it gives, so the layer keeps only its real
+    overrides. A value that another variant or board needs stays"""
     bl_idname = "grip.layer_purge"
     bl_label = "Purge same values"
 
-    layer: bpy.props.EnumProperty(name="Layer", items=_layer_items)
-    base: bpy.props.EnumProperty(name="Compare with", items=_layer_items)
+    layer: bpy.props.EnumProperty(name="Layer", items=_pick_layer_items, options={'SKIP_SAVE'})
+    base: bpy.props.EnumProperty(name="Compare with", items=_pick_layer_items, options={'SKIP_SAVE'},
+                                 description="A layer under the one to purge (and the layers under that)")
     drop_empty: bpy.props.BoolProperty(name="Remove parts left empty", default=True,
                                        description="A part with no values left leaves the layer (its frame in "
                                                    "the layer controls stays empty)")
+
+    @safe_draw
+    def draw(self, context):
+        layout = self.layout
+        layout.use_property_split = True
+        for name in ("layer", "base", "drop_empty"):
+            layout.prop(self, name)
+        problem = layers.purge_problem(self.layer, self.base)
+        if problem:
+            row = layout.row()
+            row.alert = PICK_LAYER not in (self.layer, self.base)
+            row.label(text=problem, icon='ERROR' if row.alert else 'INFO')
 
     def execute(self, context):
         return self.done(*layers.purge(self.layer, self.base, self.drop_empty))
@@ -312,7 +345,7 @@ class GRIP_OT_layer_delete(LayerOperator, bpy.types.Operator):
     bl_idname = "grip.layer_delete"
     bl_label = "Delete layer"
 
-    layer: bpy.props.EnumProperty(name="Layer", items=_layer_items)
+    layer: bpy.props.EnumProperty(name="Layer", items=_layer_items, options={'SKIP_SAVE'})
 
     def execute(self, context):
         return self.done(*layers.delete_layer(self.layer))
@@ -382,16 +415,17 @@ class GRIP_OT_input_info(bpy.types.Operator):
     tree: bpy.props.StringProperty()
     node: bpy.props.StringProperty()
     socket: bpy.props.StringProperty()
+    tip: bpy.props.StringProperty()
 
     @classmethod
     def description(cls, context, properties):
         socket = resolve.find_socket(properties.tree, properties.node, properties.socket)
-        text = resolve.socket_description(socket) if socket is not None else ""
+        text = properties.tip or (resolve.socket_description(socket) if socket is not None else "")
         return text or f"{properties.node} > {socket.name if socket else properties.socket}"
 
     def execute(self, context):
         socket = resolve.find_socket(self.tree, self.node, self.socket)
-        text = resolve.socket_description(socket) if socket is not None else ""
+        text = self.tip or (resolve.socket_description(socket) if socket is not None else "")
         if text:
             self.report({'INFO'}, text)
         return {'FINISHED'}
