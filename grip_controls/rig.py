@@ -125,73 +125,98 @@ def current_pose(rig):
 
 
 # ---------------------------------------------------------------- press angle (read-out only)
-def _control(rig, part):
-    groups = json.loads(rig.get("trigger groups", "{}"))
-    ctrls = json.loads(rig.get("trigger controls", "{}"))
-    tree = bpy.data.node_groups.get(groups.get(part, f"GripV {part} parameters"))
-    return tree.nodes.get(ctrls.get(part, "button top control")) if tree is not None else None
+CONTROL_TREE = "trigger top control"
+HANDLES = "handles"
+SMD_DROP = 1.6      # as in tools/case_rig/trigger_nodes.py
 
 
-# 'trigger parameters' bundle item -> constructor input, where the names differ
-_TRIGGER_INPUT = {"trigger top bevel": "top bevel", "trigger height": "height"}
+def _control(part):
+    """The node in '<part> rig' that works out the trigger from the part's values and its handles."""
+    tree = bpy.data.node_groups.get(f"{part} rig")
+    return next((n for n in tree.nodes if getattr(n, "node_tree", None) is not None
+                 and n.node_tree.name == CONTROL_TREE), None) if tree is not None else None
 
 
-def _value(socket, style=None, depth=0):
-    """What a 'button top control' input really gets. Since the '(rig)' groups read the manual group live, most
-    inputs are linked: from 'manual values' (a Separate Bundle on the manual bundle: read the manual
-    'trigger parameters' node), from a handle move (Value node) or from a Math node adding the two. None when it
-    can't tell (say a short / long menu picks the trigger)."""
+def _handle_value(part, key):
+    """What the handles of the current variant give for `key` of a part: 'handles' holds a Combine per variant
+    index, each with a Combine per part, fed by the values the bones drive."""
+    tree = bpy.data.node_groups.get(HANDLES)
+    index = resolve.variant_value(resolve.current_variant())
+    pick = next((n for n in tree.nodes if n.bl_idname == "GeometryNodeIndexSwitch"), None) if tree else None
+    socket = pick.inputs.get(str(index)) if pick is not None else None
+    for name in (part, key):
+        node = resolve.upstream_node(socket)
+        if node is None or node.bl_idname != "NodeCombineBundle":
+            return None
+        socket = node.inputs.get(name)
+    if socket is None:
+        return None
+    node = resolve.upstream_node(socket)
+    if node is None:
+        return None if socket.is_linked else socket.default_value
+    if node.bl_idname == "FunctionNodeInputVector":
+        return node.vector
+    return node.outputs[0].default_value if node.bl_idname == "ShaderNodeValue" else None
+
+
+def _value(socket, part, depth=0):
+    """What an input in '<part> rig' really gets: a value of the part (from the top layer that is on and sets it), a
+    handle's value, or a Math node of the two. None when it can't tell."""
     if not socket.is_linked:
         return socket.default_value
-    if depth > 8:
+    node, out = resolve.upstream_node(socket), socket.links[0].from_socket
+    if node is None or depth > 8:
         return None
-    src = socket.links[0].from_node
-    out = socket.links[0].from_socket
-    if src.bl_idname == "ShaderNodeValue":
-        return src.outputs[0].default_value
-    if src.bl_idname == "ShaderNodeMath" and src.operation in ("ADD", "MULTIPLY"):
-        a, b = (_value(i, style, depth + 1) for i in src.inputs[:2])
+    if node.bl_idname == "ShaderNodeMath" and node.operation in ("ADD", "SUBTRACT", "MULTIPLY"):
+        a, b = (_value(i, part, depth + 1) for i in node.inputs[:2])
         if a is None or b is None:
             return None
-        return a + b if src.operation == "ADD" else a * b
-    if src.bl_idname == "NodeSeparateBundle":
-        feed = src.inputs[0].links[0].from_node if src.inputs[0].is_linked else None
-        tree = getattr(feed, "node_tree", None)
-        if feed is not None and feed.bl_idname == "NodeGroupInput":   # '<group> (rig)' gets '<group>'s bundle
-            name = socket.node.id_data.name
-            tree = bpy.data.node_groups.get(name[:-len(" (rig)")]) if name.endswith(" (rig)") else None
-        if tree is not None:
-            found = resolve.part_sockets(tree, (out.name, _TRIGGER_INPUT.get(out.name, out.name)))
-            if found is not None:
-                return _value(found, style, depth + 1)
+        return a + b if node.operation == "ADD" else a - b if node.operation == "SUBTRACT" else a * b
+    if node.bl_idname == "NodeSeparateBundle" and node.inputs[0].is_linked:
+        if node.inputs[0].links[0].from_socket.name == HANDLES:
+            return _handle_value(part, out.name)
+        field = resolve.layer_field(resolve.FieldSpec(part, (out.name,), out.name))
+        return field.socket.default_value if field.socket is not None and not field.source else None
     return None
 
 
-def press_angle(rig, part):
+def _switch_position(row):
+    """Where the current board has a switch (a row of its file), in Grip coordinates, like the node group
+    'board part'. None when the board lacks it."""
+    board = resolve.global_value("board")
+    record = bpy.data.node_groups.get(f"board {board}")
+    spot = parts_rig.board_rows(board).get(row)
+    edge, top = (record.nodes.get(n) for n in ("board top edge Y", "board top Z")) if record else (None, None)
+    if spot is None or not spot[2] or edge is None or top is None:
+        return None
+    return spot[0], spot[1] + edge.outputs[0].default_value, top.outputs[0].default_value
+
+
+def press_angle(part):
     """Angle (deg) between the press face normal and the way the face travels when pressed (the arch tangent at
-    the face). Same arch fit as the node group 'trigger top solve'. None when the trigger has no rig control."""
-    node = _control(rig, part)
+    the face), for the current variant and board. Same arch fit as the node group 'trigger top solve'. None when it
+    can't be worked out from this file."""
+    node = _control(part)
     if node is None:
         return None
-    style = rig.get("style")
-
-    def g(n):
-        v = _value(node.inputs[n], style)      # the live value; else the value stored on the control
-        return float(node.inputs[n].default_value if v is None else v)
-    R, tb, h, bro, ph, xo = g("arch radius"), g("top bevel"), g("height"), g("button radius offset"), \
-        g("button pressed height"), g("x offset")
-    N = node.inputs["face normal"].default_value
-    ln = math.sqrt(sum(c * c for c in N)) or 1.0
-    N = [c / ln for c in N]
-    smd_ob = node.inputs["SMD button"].default_value
-    if smd_ob is None:
+    names = ("arch radius", "top bevel", "height", "button radius offset", "button pressed height", "x offset",
+             "face normal", "button top")
+    got = {n: _value(node.inputs[n], part) if n in node.inputs else None for n in names}
+    smd = _switch_position(node.inputs["part"].default_value) if "part" in node.inputs else None
+    if smd is None or None in got.values():
         return None
-    smd = smd_ob.matrix_world.translation
-    top = node.inputs["button top"].default_value
-    d = [top[0] - smd[0], top[1] - smd[1], top[2] - (smd[2] - 1.6 - ph)]
+    return solve_press_angle(smd, **{n.replace(" ", "_"): v for n, v in got.items()})
+
+
+def solve_press_angle(smd, arch_radius, top_bevel, height, button_radius_offset, button_pressed_height, x_offset,
+                      face_normal, button_top):
+    tb, h, bro, ph, xo = top_bevel, height, button_radius_offset, button_pressed_height, x_offset
+    ln = math.sqrt(sum(c * c for c in face_normal)) or 1.0
+    N = [c / ln for c in face_normal]
+    top = button_top
+    d = [top[0] - smd[0], top[1] - smd[1], top[2] - (smd[2] - SMD_DROP - ph)]
     dxy2 = d[0] ** 2 + d[1] ** 2
     phi = math.atan2(d[1], d[0])
-    rho = R - h / 2
     rot = phi - math.atan2(math.sqrt(max(dxy2 - xo * xo, 0.0)), xo)
     a = 0.0
     for _ in range(8):
@@ -201,6 +226,9 @@ def press_angle(rig, part):
         qy = math.sqrt(max(dxy2 - qx ** 2, 0.0))
         U = qy - tb * n[1] + bro
         V = d[2] - tb * n[2]
+        # arch floor: never a radius that puts the arch's axis below the switch
+        R = max(arch_radius, (U * U + V * V - h * h / 4) / max(2 * U - h, 1e-6))
+        rho = R - h / 2
         W = max(math.hypot(U, V), 1e-6)
         xx = (R * R - rho * rho + W * W) / (2 * W)
         yy = math.sqrt(max(R * R - xx * xx, 0.0))
@@ -396,8 +424,9 @@ class VIEW3D_PT_grip_case_rig(bpy.types.Panel):
                 box = layout.box()
                 box.label(text="Press angle (face vs the way the button moves)")
                 for part in ("R2", "R4"):
-                    ang = press_angle(rig, part)
+                    ang = press_angle(part)
                     if ang is None:
+                        box.label(text=f"{part}: not known (this file's rig nodes differ)", icon='QUESTION')
                         continue
                     row = box.row()
                     row.alert = ang > lim

@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from types import SimpleNamespace
 
@@ -580,6 +581,97 @@ class GripControlsTest(unittest.TestCase):
         r2 = L.layer_parts("GripW")["R2"].nodes["GripW R2 parameters"]
         self.assertEqual(sorted(i.name for i in r2.bundle_items), ["trigger length", "width"])
 
+    def test_purge_refuses_a_layer_above(self):
+        L = self.layers
+        before = snapshot()
+        self.assertEqual(L.purge("GripX", "OSUMGP")[0], "OSUMGP is above GripX: compare with a layer under it")
+        self.assertEqual(L.purge("GripX", "GripD")[0], "GripD is above GripX: compare with a layer under it")
+        self.assertEqual(snapshot(), before)
+
+    def test_purge_keeps_what_another_variant_needs(self):
+        """OSUMGP's base width is GripV's, but on the OSUMGP board GripX would get GripX's without it."""
+        L = self.layers
+        x = part_group("GripX abxy parameters", {"base width": 9.0})
+        tree, top = L.layer_tree("GripX"), L.layer_top("GripX")
+        node = tree.nodes.new("GeometryNodeGroup")
+        node.node_tree = x
+        top.bundle_items.new("BUNDLE", "abxy")
+        tree.links.new(node.outputs[0], top.inputs["abxy"])
+        problem, report = L.purge("OSUMGP", "GripV")
+        self.assertIsNone(problem)
+        self.assertIn("removed 0 values", report)
+        self.assertIn("kept 1 equal ones", report)
+        main = L.layer_parts("OSUMGP")["abxy"].nodes["OSUMGP abxy parameters"]
+        self.assertEqual([i.name for i in main.bundle_items], ["base width", "SMD height"])
+        x.nodes["GripX abxy parameters"].inputs["base width"].default_value = 6.0     # now the same everywhere
+        L.purge("OSUMGP", "GripV")
+        self.assertEqual([i.name for i in main.bundle_items], ["SMD height"])
+
+    def test_purge_keeps_another_preset_choice(self):
+        """A copy whose preset menu is on another preset keeps the values that preset gives."""
+        L = self.layers
+        L.new_layer("GripX", "GripZ", "GripX")
+        tree = L.layer_parts("GripZ")["stick L"]
+        tree.nodes["stick menu"].inputs[0].default_value = "Elite"
+        L.purge("GripZ", "GripX")
+        set_global("variant", "GripZ")
+        fields = {f.label: f for f in self.block("sticks", "Left stick").rows if hasattr(f, "socket")}
+        self.assertEqual(fields["stick height"].socket.default_value, 25.0)
+        self.assertEqual(list(L.layer_parts("GripZ")), ["stick L"])
+
+    def test_layers_under(self):
+        L = self.layers
+        self.assertEqual(sorted(L.layers_under("OSUMGP")),
+                         [["GripD", "GripX", "GripV"], ["GripV"], ["GripX", "GripV"]])
+        self.assertEqual(L.layers_under("GripX"), [["GripV"]])
+
+    def test_same_input_reads_value_nodes(self):
+        L = self.layers
+        tree = new_tree("values")
+        cb = tree.nodes.new("NodeCombineBundle")
+        cb.bundle_items.clear()
+        for key, kind in (("a", "FLOAT"), ("b", "FLOAT"), ("u", "VECTOR"), ("v", "VECTOR")):
+            cb.bundle_items.new(kind, key)
+            node = tree.nodes.new("ShaderNodeValue" if kind == "FLOAT" else "FunctionNodeInputVector")
+            node.name = key
+            tree.links.new(node.outputs[0], cb.inputs[key])
+        self.assertTrue(L.same_input(cb.inputs["a"], cb.inputs["b"]))
+        self.assertTrue(L.same_input(cb.inputs["u"], cb.inputs["v"]))
+        tree.nodes["b"].outputs[0].default_value = 2.0
+        tree.nodes["v"].vector = (0, 0, 1)
+        self.assertFalse(L.same_input(cb.inputs["a"], cb.inputs["b"]))
+        self.assertFalse(L.same_input(cb.inputs["u"], cb.inputs["v"]))
+
+    def test_dialogs(self):
+        """The layer menus keep their strings, and Purge opens with nothing picked."""
+        ui = self.ui
+        self.assertIs(ui._layer_items(None, None), ui._layer_items(None, None))
+        self.assertIs(ui._variant_items(None, None), ui._variant_items(None, None))
+        self.assertEqual(ui._pick_layer_items(None, None)[0][0], ui.PICK_LAYER)
+        with self.assertRaisesRegex(RuntimeError, "pick two layers"):
+            bpy.ops.grip.layer_purge('EXEC_DEFAULT')
+        with self.assertRaisesRegex(RuntimeError, "pick two layers"):
+            bpy.ops.grip.layer_purge('EXEC_DEFAULT', layer="GripX")
+        log = []
+        op = SimpleNamespace(layout=FakeLayout(log), layer="GripX", base="OSUMGP", drop_empty=True)
+        ui.GRIP_OT_layer_purge.draw(op, None)
+        self.assertIn("OSUMGP is above GripX: compare with a layer under it", labels(log))
+
+    def test_part_tooltips(self):
+        r = self.resolve
+        for spec, tip in r.TIP_OF.items():
+            self.assertTrue(tip, spec)
+        set_global("variant", "GripX")
+        log = []
+        for key in ("triggers", "sticks"):
+            self.ui.draw_section(FakeLayout(log), r.SECTIONS_BY_KEY[key], "GripX")
+        tips = {e[3]: e[4].tip for e in log if e[0] == "operator"}
+        self.assertEqual(tips["trigger length"], r.PART_TIPS["triggers"]["trigger length"])
+        self.assertEqual(tips["x offset (GripV)"], r.PART_TIPS["triggers"]["x offset"])
+        self.assertEqual(tips["top type (GripV)"], r.PART_TIPS["sticks"]["top type"])
+        info = SimpleNamespace(tree="", node="", socket="", tip=tips["trigger length"])
+        self.assertEqual(self.ui.GRIP_OT_input_info.description(None, info), tips["trigger length"])
+
     def test_delete_layer(self):
         L = self.layers
         L.new_layer("GripD", "GripQ", "GripD")
@@ -600,6 +692,40 @@ class GripControlsTest(unittest.TestCase):
         self.assertEqual(bpy.ops.grip.layer_delete('EXEC_DEFAULT', layer="GripK"), {'FINISHED'})
         with self.assertRaises(RuntimeError):         # reported as an error: the name is taken
             bpy.ops.grip.layer_new('EXEC_DEFAULT', source="GripX", name="GripX", based_on="GripX")
+
+
+class StopTest(unittest.TestCase):
+    """Stop ends the rebuild and the Blender it started for the bake."""
+
+    @classmethod
+    def setUpClass(cls):
+        enable_addon()
+        cls.release = submodule("release")
+
+    @classmethod
+    def tearDownClass(cls):
+        disable_addon()
+
+    def test_stop_ends_the_child(self):
+        folder = tempfile.mkdtemp(prefix="grip_stop_")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        ticks = os.path.join(folder, "ticks")
+        child = ("import sys, time\nfor _ in range(600):\n"
+                 "    open(sys.argv[1], 'a').write('x'); time.sleep(0.05)\n")
+        parent = "import subprocess, sys; subprocess.call([sys.executable, '-c', sys.argv[1], sys.argv[2]])"
+        process = self.release.start([sys.executable, "-c", parent, child, ticks], folder, subprocess.DEVNULL)
+        for _ in range(200):
+            if os.path.exists(ticks):
+                break
+            time.sleep(0.05)
+        self.assertTrue(os.path.exists(ticks), "the child never started")
+        self.release.stop(process)
+        process.wait(10)
+        time.sleep(0.3)
+        size = os.path.getsize(ticks)
+        time.sleep(0.5)
+        self.assertEqual(os.path.getsize(ticks), size, "the child still runs")
+        self.release.stop(process)            # already ended: nothing to do
 
 
 class UnregisterTest(unittest.TestCase):
@@ -718,6 +844,125 @@ class PartsRigTest(unittest.TestCase):
         self.window.scene.view_layers[0].update()
         world = self.rig.pose.bones["R2 arch socket"].matrix.translation
         self.assertEqual(tuple(round(v, 4) for v in world), (50.0, -6.0, 23.0))
+
+
+class PressAngleTest(unittest.TestCase):
+    """The press angle follows the variant's own trigger values and handles, and the board's switch."""
+
+    @classmethod
+    def setUpClass(cls):
+        enable_addon()
+        cls.rig = submodule("rig")
+        cls.parts_rig = submodule("parts_rig")
+
+    @classmethod
+    def tearDownClass(cls):
+        clear_fixture()
+        disable_addon()
+
+    VALUES = {"trigger radius": 30.0, "trigger top bevel": 1.0, "trigger height": 11.0, "button radius offset": 5.0,
+              "button pressed height": 1.29, "x offset": 0.0}
+    NORMALS = ((0.0, 1.0, 0.2), (0.3, 1.0, 0.0), (0.0, 1.0, 1.0))
+
+    def setUp(self):
+        clear_fixture()
+        by = build_fixture()
+        main = by["GripV"]["R2"].nodes["GripV R2 parameters"]
+        for key, value in self.VALUES.items():
+            if key not in main.inputs:
+                main.bundle_items.new("FLOAT", key)
+            main.inputs[key].default_value = value
+        main = by["GripX"]["R2"].nodes["GripX R2 parameters"]
+        main.bundle_items.new("FLOAT", "trigger radius")
+        main.inputs["trigger radius"].default_value = 40.7
+        self.build_handles()
+        self.build_rig_group()
+        record = new_tree("board alpakka")
+        for name, value in (("board top edge Y", -12.0), ("board top Z", 40.0)):
+            node = record.nodes.new("ShaderNodeValue")
+            node.name = name
+            node.outputs[0].default_value = value
+        rows = {"right_trigger": (49.0, -19.0, True)}
+        self.addCleanup(setattr, self.parts_rig, "board_rows", self.parts_rig.board_rows)
+        self.parts_rig.board_rows = lambda board: rows if board == "alpakka" else {}
+
+    def build_handles(self):
+        tree = new_tree("handles")
+        tree.interface.new_socket("Bundle", in_out='OUTPUT', socket_type='NodeSocketBundle')
+        pick = tree.nodes.new("GeometryNodeIndexSwitch")
+        pick.data_type = "BUNDLE"
+        while len(pick.index_switch_items) < 3:
+            pick.index_switch_items.new()
+        for i, normal in enumerate(self.NORMALS):
+            part, arm = tree.nodes.new("NodeCombineBundle"), tree.nodes.new("NodeCombineBundle")
+            part.bundle_items.clear()
+            arm.bundle_items.clear()
+            for key, value in (("button top", (49.0, -5.0, 45.0)), ("face normal", normal), ("arch radius", 2.0)):
+                vector = isinstance(value, tuple)
+                node = tree.nodes.new("FunctionNodeInputVector" if vector else "ShaderNodeValue")
+                if vector:
+                    node.vector = value
+                else:
+                    node.outputs[0].default_value = value
+                part.bundle_items.new("VECTOR" if vector else "FLOAT", key)
+                tree.links.new(node.outputs[0], part.inputs[key])
+            arm.bundle_items.new("BUNDLE", "R2")
+            tree.links.new(part.outputs[0], arm.inputs["R2"])
+            tree.links.new(arm.outputs[0], pick.inputs[i + 1])
+
+    def build_rig_group(self):
+        control = new_tree("trigger top control")
+        floats = {"arch radius": None, "top bevel": "trigger top bevel", "height": "trigger height",
+                  "button radius offset": "button radius offset", "button pressed height": "button pressed height",
+                  "x offset": "x offset"}
+        for name in floats:
+            control.interface.new_socket(name, in_out='INPUT', socket_type='NodeSocketFloat')
+        for name in ("button top", "face normal"):
+            control.interface.new_socket(name, in_out='INPUT', socket_type='NodeSocketVector')
+        control.interface.new_socket("part", in_out='INPUT', socket_type='NodeSocketString')
+        tree = new_tree("R2 rig")
+        for name in ("Bundle", "handles"):
+            tree.interface.new_socket(name, in_out='INPUT', socket_type='NodeSocketBundle')
+        gi = tree.nodes.new("NodeGroupInput")
+        sep = {}
+        for name, source, keys in (("values", "Bundle", dict.fromkeys(self.VALUES, "FLOAT")),
+                                   ("handles", "handles", {"button top": "VECTOR", "face normal": "VECTOR",
+                                                           "arch radius": "FLOAT"})):
+            sep[name] = tree.nodes.new("NodeSeparateBundle")
+            sep[name].bundle_items.clear()
+            for key, kind in keys.items():
+                sep[name].bundle_items.new(kind, key)
+            tree.links.new(gi.outputs[source], sep[name].inputs[0])
+        node = tree.nodes.new("GeometryNodeGroup")
+        node.node_tree = control
+        node.inputs["part"].default_value = "right_trigger"
+        add = tree.nodes.new("ShaderNodeMath")
+        tree.links.new(sep["values"].outputs["trigger radius"], add.inputs[0])
+        tree.links.new(sep["handles"].outputs["arch radius"], add.inputs[1])
+        tree.links.new(add.outputs[0], node.inputs["arch radius"])
+        for name, key in floats.items():
+            if key:
+                tree.links.new(sep["values"].outputs[key], node.inputs[name])
+        for name in ("button top", "face normal"):
+            tree.links.new(sep["handles"].outputs[name], node.inputs[name])
+
+    def expected(self, radius, normal):
+        return self.rig.solve_press_angle((49.0, -31.0, 40.0), radius, 1.0, 11.0, 5.0, 1.29, 0.0, normal,
+                                          (49.0, -5.0, 45.0))
+
+    def test_each_variant_has_its_own(self):
+        found = []
+        for variant, radius, normal in zip(("GripV", "GripX", "GripD"), (32.0, 42.7, 42.7), self.NORMALS):
+            set_global("variant", variant)
+            angle = self.rig.press_angle("R2")
+            self.assertAlmostEqual(angle, self.expected(radius, normal), places=3, msg=variant)
+            found.append(round(angle, 2))
+        self.assertEqual(len(set(found)), 3, found)
+
+    def test_not_known(self):
+        self.assertIsNone(self.rig.press_angle("R4"))        # no R4 rig group in this file
+        set_global("board", "osumgp")                        # no switch on that board
+        self.assertIsNone(self.rig.press_angle("R2"))
 
 
 class RigWorkspacesTest(unittest.TestCase):

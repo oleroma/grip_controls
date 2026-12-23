@@ -14,6 +14,8 @@ How Grip.blend holds layers (built by Grip's scripts/parameters/variant_layers.p
 Everything is found by name. Each function returns a short problem text (or None) instead of raising, so the
 operators can report it.
 """
+import itertools
+
 import bpy
 
 GP = "global parameters"
@@ -150,6 +152,80 @@ def _flag_expr(socket, item, depth=0):
     return None
 
 
+def _flag_menu(node):
+    """(name, item) of a Menu Switch in global parameters: the group input that picks its item (None when the menu
+    isn't linked), and the item picked on the node itself."""
+    feed = _from(node.inputs[0])
+    if feed is not None and feed.node.bl_idname == "NodeGroupInput":
+        return feed.name, None
+    if node == variant_switch():
+        return VARIANT, None
+    return None, getattr(node.inputs[0], "default_value", None) if feed is None else None
+
+
+def flag_state(socket, pick, depth=0):
+    """Is a Boolean flag input in global parameters on when each menu is at `pick(menu name)`: follows Boolean Math
+    and Menu Switches. None when it can't tell."""
+    if socket is None or depth > 16:
+        return None
+    src = _from(socket)
+    if src is None:
+        return bool(getattr(socket, "default_value", False))
+    node = src.node
+    if node.bl_idname == "GeometryNodeMenuSwitch":
+        name, item = _flag_menu(node)
+        item = pick(name) if name is not None else item
+        return None if item is None else src.name == item
+    if node.bl_idname == "FunctionNodeBooleanMath":
+        vals = [flag_state(i, pick, depth + 1) for i in [i for i in node.inputs if i.enabled][:2]]
+        if any(v is None for v in vals):
+            return None
+        while len(vals) < 2:
+            vals.append(False)
+        return BOOL_OPS[node.operation](*vals)
+    if node.bl_idname == "NodeReroute":
+        return flag_state(node.inputs[0], pick, depth + 1)
+    return None
+
+
+def _flag_menus(socket, menus, depth=0):
+    """Adds {menu name: its items} of every menu a flag input depends on to `menus`."""
+    src = _from(socket) if socket is not None and depth <= 16 else None
+    if src is None:
+        return
+    if src.node.bl_idname == "GeometryNodeMenuSwitch":
+        name, _item = _flag_menu(src.node)
+        if name is not None:
+            menus[name] = [e.name for e in src.node.enum_items]
+    elif src.node.bl_idname in ("FunctionNodeBooleanMath", "NodeReroute"):
+        for i in src.node.inputs:
+            _flag_menus(i, menus, depth + 1)
+
+
+def layers_under(layer):
+    """The layers on under `layer`, top first, for every variant and board it is on with (each different list
+    once). A flag that can't be read counts both as on and as off."""
+    cb = _combine(groups()[GP])
+    order = stack()
+    flags = {l: layer_flag(l) for l in order}
+    menus = {}
+    for flag in flags.values():
+        if flag is not None:
+            _flag_menus(cb.inputs.get(flag), menus)
+    found = []
+    for combo in itertools.product(*menus.values()):
+        pick = dict(zip(menus, combo)).get
+        on = [(True,) if flag is None else (s,) if (s := flag_state(cb.inputs.get(flag), pick)) is not None
+              else (True, False) for flag in flags.values()]
+        for states in itertools.product(*on):
+            active = [l for l, state in zip(order, states) if state]
+            if layer in active:
+                under = active[active.index(layer) + 1:]
+                if under not in found:
+                    found.append(under)
+    return found
+
+
 def flag_table():
     """{flag: set of variant items it is on for} for every layer flag that only the variant menu drives."""
     cb = _combine(groups()[GP])
@@ -224,9 +300,15 @@ def same_input(a, b, depth=0):
         return True
     if getattr(na, "node_tree", None) != getattr(nb, "node_tree", None):
         return False
-    for attr in ("operation", "data_type", "input_type", "value", "boolean", "integer"):
+    for attr in ("operation", "data_type", "input_type", "value", "boolean", "integer", "string"):
         if getattr(na, attr, None) != getattr(nb, attr, None):
             return False
+    for attr in ("vector", "color"):
+        va, vb = getattr(na, attr, None), getattr(nb, attr, None)
+        if (va is None) != (vb is None) or (va is not None and list(va) != list(vb)):
+            return False
+    if na.bl_idname == "ShaderNodeValue" and not _same_socket_value(fa, fb):      # its value is on its output
+        return False
     ia, ib = [i for i in na.inputs if i.enabled], [i for i in nb.inputs if i.enabled]
     return len(ia) == len(ib) and all(same_input(x, y, depth + 1) for x, y in zip(ia, ib))
 
@@ -245,19 +327,74 @@ def items(node):
     return [(it.name, s) for it, s in zip(node.bundle_items, node.inputs)]
 
 
+def giving(tree):
+    """The Combines whose values a part group gives now, the one that wins first: only the Combine a preset menu
+    picks. None stands for a source that can't be read (a linked menu, a nested group)."""
+    def walk(socket, depth=0):
+        out = []
+        for link in socket.links if depth <= 16 else ():
+            node = link.from_node
+            if node.bl_idname == "NodeCombineBundle":
+                out.append(node)
+            elif node.bl_idname in ("NodeReroute", "NodeJoinBundle"):
+                out += walk(node.inputs[0], depth + 1)
+            elif node.bl_idname == "GeometryNodeMenuSwitch" and not node.inputs[0].is_linked:
+                picked = node.inputs.get(node.inputs[0].default_value)
+                out += walk(picked, depth + 1) if picked is not None else []
+            else:
+                out.append(None)
+        return out
+    out = _output(tree)
+    return walk(out.inputs[0]) if out is not None else []
+
+
+UNREADABLE = object()
+
+
+def given_value(tree, key, without=()):
+    """The input that gives `key` now in a part group, as if the Combines named in `without` didn't have it. None
+    when nothing gives it, UNREADABLE when that can't be told."""
+    for node in giving(tree):
+        if node is None:
+            return UNREADABLE
+        if node.name not in without:
+            socket = next((s for name, s in items(node) if name == key), None)
+            if socket is not None:
+                return socket
+    return None
+
+
 def base_value(part, key, suffix, chain):
-    """The input that gives `key` of `part` in the first layer of `chain` that has it (the Combine with the same
-    suffix preferred), or None."""
-    for layer in chain:
-        tree = layer_parts(layer).get(part)
+    """The input that gives `key` of `part` in the first layer of `chain` ([{part: part group}]) that has it: the
+    Combine with the same suffix (the same preset), else the value the layer gives now. None when there is none."""
+    for parts in chain:
+        tree = parts.get(part)
         if tree is None:
             continue
-        nodes = sorted(combines(tree), key=lambda n: _suffix(n, tree) != suffix)
-        for n in nodes:
+        for n in [n for n in combines(tree) if _suffix(n, tree) == suffix] + [n for n in giving(tree) if n]:
             for name, socket in items(n):
                 if name == key:
                     return socket
     return None
+
+
+def keeps_value(tree, part, key, without, unders):
+    """Does `part` still get the value it gets now when the Combines named in `without` lose `key`, over every
+    list of layers in `unders`?"""
+    now = given_value(tree, key)
+    if now is None:                       # only in presets that aren't picked
+        return True
+    own = given_value(tree, key, without)
+    if now is UNREADABLE or own is UNREADABLE:
+        return False
+    if own is not None:
+        return same_input(now, own)
+    for under in unders:
+        below = next((v for v in (given_value(parts[part], key) for parts in under if part in parts)
+                      if v is not None), None)
+        if below is None or below is UNREADABLE or not same_input(now, below):
+            return False
+    return True
 
 
 # ------------------------------------------------------------------------------------------------ writing helpers
@@ -635,35 +772,61 @@ def new_layer(source, name, based_on):
     return None, report
 
 
-def purge(layer, base, drop_empty=True):
-    """Removes from `layer`'s part groups every value that equals what `base` gives (`base`, then the layers
-    under it, as `part layers` stacks them). Returns (problem, report)."""
+def purge_problem(layer, base):
+    """Why `layer` can't be purged against `base`, or None."""
     if not is_layer_file():
-        return "this file has no parameter layers", None
+        return "this file has no parameter layers"
     order = stack()
     if layer not in order or base not in order:
-        return "pick two layers", None
+        return "pick two layers"
     if layer == base:
-        return "pick another layer to compare with", None
+        return "pick another layer to compare with"
     if kind(layer) == "root":
-        return f"{layer} is the root layer: it holds every value", None
-    chain = [l for l in order[order.index(base):] if kind(l) != "other" or l == base]
-    removed, emptied = 0, []
-    for part, tree in list(layer_parts(layer).items()):
+        return f"{layer} is the root layer: it holds every value"
+    if order.index(base) < order.index(layer):
+        return f"{base} is above {layer}: compare with a layer under it"
+    return None
+
+
+def purge(layer, base, drop_empty=True):
+    """Removes from `layer`'s part groups every value that equals what `base` gives (`base`, then the layers
+    under it, as `part layers` stacks them), as long as every variant and board the layer is on with still gets
+    the same value without it. Returns (problem, report)."""
+    problem = purge_problem(layer, base)
+    if problem:
+        return problem, None
+    order = stack()
+    parts = {l: layer_parts(l) for l in order}
+    chain = [parts[l] for l in order[order.index(base):] if kind(l) != "other" or l == base]
+    unders = [[parts[l] for l in under] for under in layers_under(layer)]
+    removed, needed, emptied = 0, 0, []
+    for part, tree in parts[layer].items():
+        same = {}                         # key: the Combines that repeat it
         for node in combines(tree):
             suffix = _suffix(node, tree)
-            for i in reversed(range(len(node.bundle_items))):
-                key = node.bundle_items[i].name
-                mine = node.inputs[i]
+            for key, mine in items(node):
                 other = base_value(part, key, suffix, chain)
-                if other is not None and same_input(mine, other):
-                    node.bundle_items.remove(node.bundle_items[i])
-                    removed += 1
+                if other is None or not same_input(mine, other):
+                    continue
+                below = [base_value(part, key, suffix, under) for under in unders]
+                if all(b is not None and same_input(mine, b) for b in below):
+                    same.setdefault(key, []).append(node.name)
+                else:
+                    needed += 1
+        drop = {key: names for key, names in same.items() if keeps_value(tree, part, key, names, unders)}
+        needed += sum(len(names) for key, names in same.items() if key not in drop)
+        for key, names in drop.items():
+            for name in names:
+                bundle = tree.nodes[name].bundle_items
+                bundle.remove(next(i for i in bundle if i.name == key))
+                removed += 1
         if drop_empty and all(len(n.bundle_items) == 0 for n in combines(tree)):
             emptied.append(part)
     for part in emptied:
         remove_part_from_layer(layer, part)
     report = f"{layer}: removed {removed} values equal to {base}"
+    if needed:
+        report += f"; kept {needed} equal ones that another variant, board or preset choice needs"
     if emptied:
         report += f"; parts left with nothing removed: {', '.join(emptied)}"
     return None, report

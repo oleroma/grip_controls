@@ -64,6 +64,47 @@ SECTIONS = (
         Block("Battery compartment", fields("cover", ("battery length", "battery width", "battery height"))),
     )),
 )
+# Tooltips of the values under Parts, by label: a layer's part group is plain Combine Bundles, whose inputs can't
+# hold a description. The texts follow Grip's scripts/apply_tooltips.py.
+BUTTON_TIP = "Size of the {} buttons. Shaft, cap and case hole grow together."
+PART_TIPS = {
+    "triggers": {
+        "trigger length": "Length of the trigger, measured along the arc.",
+        "width": "Width of the trigger bar, left to right. The case opening follows.",
+        "shift z": "Slides the trigger along its arc. The case opening follows.",
+        "x offset": "Moves the trigger sideways. The case opening follows.",
+        "button radius offset": "Moves the trigger away from its switch, outward from the arc centre. The case "
+                                "opening follows.",
+    },
+    "bumpers": {
+        "width": "Length of the bumper along the case edge.",
+        "height": "Height of the bumper.",
+        "shaft offset": "Where the bumper shaft sits from the right shoulder switch on the board: X sideways, Y front to "
+                        "back, Z up. L1 mirrors it.",
+    },
+    "sticks": {
+        "stick height": "Height of the stick above the top surface of the case.",
+        "range degrees": "Tilt the stick must reach. The neck is shaped so it touches the case hole exactly at this "
+                         "angle.",
+        "stick top radius": "Size of the thumb surface.",
+        "top type": "Circle or square thumb surface.",
+        "texture type": "Concave, convex or flat thumb surface.",
+    },
+    "buttons": {
+        "abxy": BUTTON_TIP.format("ABXY"),
+        "dpad": BUTTON_TIP.format("D-pad"),
+        "select": BUTTON_TIP.format("select and start"),
+        "home": "Size of the home button. Shaft, cap and case hole grow together.",
+    },
+    "battery": {
+        "battery length": "Length of the battery the compartment is made for. Set it for your battery.",
+        "battery width": "Width of the battery the compartment is made for. Set it for your battery.",
+        "battery height": "Height of the battery the compartment is made for. Set it for your battery.",
+    },
+}
+TIP_OF = {spec: PART_TIPS[section.key].get(spec.label, "")
+          for section in SECTIONS for block in section.blocks for spec in block.fields}
+
 SECTIONS_BY_KEY = {section.key: section for section in SECTIONS}
 
 # Problem texts shown in greyed rows
@@ -76,7 +117,8 @@ NO_PRESET = "preset not resolved, use the controls panel"
 NO_LAYER = "no layer sets this value"
 
 # socket: the input to draw, or None. source: name of the node that feeds it when it is linked
-Field = namedtuple("Field", "label socket source problem node")
+# tip: the tooltip, for a value whose input has no description of its own
+Field = namedtuple("Field", "label socket source problem node tip", defaults=("",))
 # data, prop: what to draw for the preset menu. item: the selected preset
 Selector = namedtuple("Selector", "label data prop item problem")
 ResolvedBlock = namedtuple("ResolvedBlock", "title rows where")
@@ -234,32 +276,9 @@ def upstream_node(socket):
     return None
 
 
-def flag_on(socket, depth=0):
-    """Is a Boolean flag input in global parameters on for the current global settings: follows Boolean Math
-    and Menu Switches whose menu comes from a group input (variant, board). None when it can't tell."""
-    if socket is None or depth > 16:
-        return None
-    if not socket.is_linked:
-        return bool(getattr(socket, "default_value", False))
-    src = socket.links[0].from_socket
-    node = src.node
-    if node.bl_idname == "GeometryNodeMenuSwitch":
-        menu = node.inputs[0]
-        feed = menu.links[0].from_socket if menu.is_linked else None
-        if feed is not None and feed.node.bl_idname == "NodeGroupInput":
-            return src.name == global_value(feed.name)
-        return src.name == getattr(menu, "default_value", None)
-    if node.bl_idname == "FunctionNodeBooleanMath":
-        ins = [i for i in node.inputs if i.enabled][:2]
-        vals = [flag_on(i, depth + 1) for i in ins]
-        if any(v is None for v in vals):
-            return None
-        while len(vals) < 2:
-            vals.append(False)
-        return layers.BOOL_OPS[node.operation](*vals)
-    if node.bl_idname == "NodeReroute":
-        return flag_on(node.inputs[0], depth + 1)
-    return None
+def flag_on(socket):
+    """Is a Boolean flag input in global parameters on for the current global settings. None when it can't tell."""
+    return layers.flag_state(socket, global_value)
 
 
 def layers_on(variant=None):
@@ -338,10 +357,12 @@ def layer_field(spec, variant=None):
             continue
         socket = editable(socket)
         label = spec.label if layer == (on[0] if on else None) or layer == variant else f"{spec.label} ({layer})"
+        tip = TIP_OF.get(spec, "")
         if socket.is_linked:
             source = upstream_node(socket)
-            return Field(label, socket, source.label or source.name if source else "a link", None, socket.node.name)
-        return Field(label, socket, None, None, socket.node.name)
+            return Field(label, socket, source.label or source.name if source else "a link", None, socket.node.name,
+                         tip)
+        return Field(label, socket, None, None, socket.node.name, tip)
     return Field(spec.label, None, None, NO_LAYER, None)
 
 
