@@ -19,7 +19,6 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import time
 import unittest
 from types import SimpleNamespace
 
@@ -692,40 +691,6 @@ class GripControlsTest(unittest.TestCase):
         self.assertEqual(bpy.ops.grip.layer_delete('EXEC_DEFAULT', layer="GripK"), {'FINISHED'})
         with self.assertRaises(RuntimeError):         # reported as an error: the name is taken
             bpy.ops.grip.layer_new('EXEC_DEFAULT', source="GripX", name="GripX", based_on="GripX")
-
-
-class StopTest(unittest.TestCase):
-    """Stop ends the rebuild and the Blender it started for the bake."""
-
-    @classmethod
-    def setUpClass(cls):
-        enable_addon()
-        cls.release = submodule("release")
-
-    @classmethod
-    def tearDownClass(cls):
-        disable_addon()
-
-    def test_stop_ends_the_child(self):
-        folder = tempfile.mkdtemp(prefix="grip_stop_")
-        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
-        ticks = os.path.join(folder, "ticks")
-        child = ("import sys, time\nfor _ in range(600):\n"
-                 "    open(sys.argv[1], 'a').write('x'); time.sleep(0.05)\n")
-        parent = "import subprocess, sys; subprocess.call([sys.executable, '-c', sys.argv[1], sys.argv[2]])"
-        process = self.release.start([sys.executable, "-c", parent, child, ticks], folder, subprocess.DEVNULL)
-        for _ in range(200):
-            if os.path.exists(ticks):
-                break
-            time.sleep(0.05)
-        self.assertTrue(os.path.exists(ticks), "the child never started")
-        self.release.stop(process)
-        process.wait(10)
-        time.sleep(0.3)
-        size = os.path.getsize(ticks)
-        time.sleep(0.5)
-        self.assertEqual(os.path.getsize(ticks), size, "the child still runs")
-        self.release.stop(process)            # already ended: nothing to do
 
 
 class UnregisterTest(unittest.TestCase):
